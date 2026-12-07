@@ -37,6 +37,7 @@ export interface FitnessStorageAdapter {
   ): Promise<FitnessAppState>;
   exportBackup(): Promise<FitnessBackupPayload>;
   importBackup(rawPayload: unknown): Promise<FitnessAppState>;
+  removeSeedData?(): Promise<FitnessAppState>;
   resetToSeed(): Promise<FitnessAppState>;
 }
 
@@ -666,6 +667,7 @@ export function validateBackupPayload(raw: unknown): FitnessBackupPayload {
   return {
     schemaVersion: 1,
     exportedAt,
+    ...(raw.seedRemoved === true ? { seedRemoved: true } : {}),
     profile,
     targets,
     presets,

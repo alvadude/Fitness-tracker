@@ -133,6 +133,7 @@ export function SettingsView({
     exportBackupJson,
     importBackupJson,
     appendLogsFromImport,
+    removeSeedData,
     resetAllToSeed,
   } = useFitness();
 
@@ -732,6 +733,29 @@ export function SettingsView({
     } catch (err: unknown) {
       setBackupError(
         err instanceof Error ? err.message : 'Failed to reset to seed data.',
+      );
+    } finally {
+      setIsBusyBackup(false);
+    }
+  };
+
+  const hasSeedEntries =
+    state.meals.some((m) => m.source === 'seed' || m.id.startsWith('seed-')) ||
+    state.workouts.some((w) => w.id.startsWith('seed-')) ||
+    state.weighIns.some((w) => w.id.startsWith('seed-'));
+
+  const handleRemoveSeedData = async () => {
+    setBackupError(null);
+    setBackupStatus(null);
+    setIsBusyBackup(true);
+    try {
+      await removeSeedData();
+      setBackupStatus(
+        'Removed Nov 24–26 seed data and aligned baseline weight.',
+      );
+    } catch (err: unknown) {
+      setBackupError(
+        err instanceof Error ? err.message : 'Failed to remove seed data.',
       );
     } finally {
       setIsBusyBackup(false);
@@ -1693,7 +1717,17 @@ export function SettingsView({
           </label>
         </div>
 
-        <div className="border-t border-slate-800 pt-3">
+        <div className="space-y-2 border-t border-slate-800 pt-3">
+          {hasSeedEntries && (
+            <button
+              type="button"
+              disabled={isBusyBackup}
+              onClick={() => void handleRemoveSeedData()}
+              className="min-h-[44px] w-full rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 text-xs font-semibold text-amber-300 transition-colors hover:bg-amber-500/25 disabled:opacity-60"
+            >
+              Remove Seed Data
+            </button>
+          )}
           {!confirmReset ? (
             <button
               type="button"

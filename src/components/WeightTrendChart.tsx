@@ -26,10 +26,12 @@ export function WeightTrendChart({
   weighIns,
   referenceDate,
 }: WeightTrendChartProps) {
-  const sortedWeighIns = [...weighIns].sort((a, b) => {
-    const dateCmp = a.date.localeCompare(b.date);
-    return dateCmp !== 0 ? dateCmp : a.createdAt.localeCompare(b.createdAt);
-  });
+  const sortedWeighIns = weighIns
+    .filter((w) => w.date >= profile.startDate)
+    .sort((a, b) => {
+      const dateCmp = a.date.localeCompare(b.date);
+      return dateCmp !== 0 ? dateCmp : a.createdAt.localeCompare(b.createdAt);
+    });
 
   const trajectory = buildTrajectorySeries(profile, 7);
 

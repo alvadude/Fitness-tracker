@@ -202,6 +202,7 @@ export interface AppSettings {
 export interface FitnessAppState {
   initialized: boolean;
   seedRevision?: number;
+  seedRemoved?: boolean;
   stateRevision?: number;
   lastModifiedAt?: IsoTimestamp;
   profile: UserProfile;
@@ -217,6 +218,7 @@ export interface FitnessAppState {
 export interface FitnessBackupPayload {
   schemaVersion: 1;
   exportedAt: IsoTimestamp;
+  seedRemoved?: boolean;
   profile: UserProfile;
   targets: MacroTargets;
   presets: FoodPreset[];

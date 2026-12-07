@@ -51,10 +51,13 @@ function generateId(prefix: string): string {
 }
 
 function computeCurrentWeightKg(state: FitnessAppState): number {
-  if (state.weighIns.length === 0) {
+  const relevant = state.weighIns.filter(
+    (w) => w.date >= state.profile.startDate,
+  );
+  if (relevant.length === 0) {
     return state.profile.startWeightKg;
   }
-  const sorted = [...state.weighIns].sort((a, b) => {
+  const sorted = [...relevant].sort((a, b) => {
     const cmp = a.date.localeCompare(b.date);
     return cmp !== 0 ? cmp : a.createdAt.localeCompare(b.createdAt);
   });
@@ -97,6 +100,7 @@ export interface FitnessContextValue {
   importBackupJson: (jsonText: string) => Promise<void>;
   appendLogsFromImport: (rawText: string) => Promise<MergeImportSummary>;
   reloadFromStorage: () => Promise<void>;
+  removeSeedData: () => Promise<void>;
   resetAllToSeed: () => Promise<void>;
 }
 
@@ -467,11 +471,62 @@ export function FitnessProvider({
       enqueueMutation(async () => {
         const current = await hydrateRepo(repo);
         await repo.saveProfile(profile);
+
+        const startChanged =
+          profile.startDate !== current.profile.startDate ||
+          profile.startWeightKg !== current.profile.startWeightKg;
+        let nextWeighIns = current.weighIns;
+
+        if (startChanged) {
+          const toDelete = current.weighIns.filter(
+            (w) =>
+              (w.id.startsWith('baseline-weighin-') ||
+                w.id.startsWith('seed-weighin-')) &&
+              (w.date < profile.startDate ||
+                w.date === current.profile.startDate) &&
+              w.date !== profile.startDate,
+          );
+          for (const oldEntry of toDelete) {
+            await repo.deleteWeighIn(oldEntry.id);
+          }
+          const deleteIds = new Set(toDelete.map((w) => w.id));
+          nextWeighIns = current.weighIns.filter((w) => !deleteIds.has(w.id));
+
+          const existingOnStart = nextWeighIns.find(
+            (w) => w.date === profile.startDate,
+          );
+          if (!existingOnStart) {
+            const baseline: WeighInEntry = {
+              id: `baseline-weighin-${profile.startDate}`,
+              date: profile.startDate,
+              weightKg: profile.startWeightKg,
+              isFasted: true,
+              notes: 'Starting baseline',
+              createdAt: new Date().toISOString(),
+            };
+            await repo.upsertWeighIn(baseline);
+            nextWeighIns = [...nextWeighIns, baseline];
+          } else if (
+            existingOnStart.id.startsWith('baseline-weighin-') ||
+            existingOnStart.id.startsWith('seed-weighin-')
+          ) {
+            const updatedBaseline: WeighInEntry = {
+              ...existingOnStart,
+              weightKg: profile.startWeightKg,
+            };
+            await repo.upsertWeighIn(updatedBaseline);
+            nextWeighIns = nextWeighIns.map((w) =>
+              w.id === updatedBaseline.id ? updatedBaseline : w,
+            );
+          }
+        }
+
         const nextState: FitnessAppState = {
           ...current,
           stateRevision: (current.stateRevision ?? 0) + 1,
           lastModifiedAt: new Date().toISOString(),
           profile,
+          weighIns: nextWeighIns,
         };
         if (activeRepoRef.current === repo) {
           stateRef.current = nextState;
@@ -748,6 +803,74 @@ export function FitnessProvider({
     [enqueueMutation, repo],
   );
 
+  const removeSeedData = useCallback(
+    () =>
+      enqueueMutation(async () => {
+        const current = await hydrateRepo(repo);
+        if (typeof repo.removeSeedData === 'function') {
+          const cleaned = await repo.removeSeedData();
+          if (activeRepoRef.current === repo) {
+            hydratedRepoRef.current = repo;
+            stateRef.current = cleaned;
+            setState(cleaned);
+            setIsLoading(false);
+            setError(null);
+          }
+          return;
+        }
+
+        for (const m of current.meals) {
+          if (m.source === 'seed' || m.id.startsWith('seed-')) {
+            await repo.deleteMeal(m.id);
+          }
+        }
+        for (const w of current.weighIns) {
+          if (w.id.startsWith('seed-')) {
+            await repo.deleteWeighIn(w.id);
+          }
+        }
+        const filteredMeals = current.meals.filter(
+          (m) => m.source !== 'seed' && !m.id.startsWith('seed-'),
+        );
+        const filteredWorkouts = current.workouts.filter(
+          (w) => !w.id.startsWith('seed-'),
+        );
+        const filteredWeighIns = current.weighIns.filter(
+          (w) => !w.id.startsWith('seed-'),
+        );
+        const hasCycleWeighIn = filteredWeighIns.some(
+          (w) => w.date >= current.profile.startDate,
+        );
+        let nextWeighIns = filteredWeighIns;
+        if (!hasCycleWeighIn) {
+          const baseline: WeighInEntry = {
+            id: `baseline-weighin-${current.profile.startDate}`,
+            date: current.profile.startDate,
+            weightKg: current.profile.startWeightKg,
+            isFasted: true,
+            notes: 'Starting baseline',
+            createdAt: new Date().toISOString(),
+          };
+          await repo.upsertWeighIn(baseline);
+          nextWeighIns = [...filteredWeighIns, baseline];
+        }
+        const nextState: FitnessAppState = {
+          ...current,
+          seedRemoved: true,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
+          meals: filteredMeals,
+          workouts: filteredWorkouts,
+          weighIns: nextWeighIns,
+        };
+        if (activeRepoRef.current === repo) {
+          stateRef.current = nextState;
+          setState(nextState);
+        }
+      }),
+    [enqueueMutation, hydrateRepo, repo],
+  );
+
   const resetAllToSeed = useCallback(
     () =>
       enqueueMutation(async () => {
@@ -806,6 +929,7 @@ export function FitnessProvider({
       importBackupJson,
       appendLogsFromImport,
       reloadFromStorage,
+      removeSeedData,
       resetAllToSeed,
     }),
     [
@@ -835,6 +959,7 @@ export function FitnessProvider({
       importBackupJson,
       appendLogsFromImport,
       reloadFromStorage,
+      removeSeedData,
       resetAllToSeed,
     ],
   );

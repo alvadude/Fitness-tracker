@@ -112,7 +112,7 @@ export function computeWeeklyReport(params: {
   const startDate = addDaysIsoDate(endDate, -6);
 
   const sortedWeighIns = [...weighIns]
-    .filter((w) => w.date <= endDate)
+    .filter((w) => w.date >= profile.startDate && w.date <= endDate)
     .sort((a, b) => {
       const dateCmp = a.date.localeCompare(b.date);
       return dateCmp !== 0 ? dateCmp : a.createdAt.localeCompare(b.createdAt);
@@ -267,7 +267,7 @@ export function computeWeeklyReport(params: {
   } else {
     nextWeekRecommendation = {
       action: 'maintain',
-      summary: `Tracking well with the 84.0 -> 65.0 kg trajectory. Hold calories at ${targets.calories} kcal and progress lifts where suggested.`,
+      summary: `Tracking well with the ${profile.startWeightKg.toFixed(1)} -> ${profile.targetWeightKg.toFixed(1)} kg trajectory. Hold calories at ${targets.calories} kcal and progress lifts where suggested.`,
       suggestedTargets: {
         ...targets,
         weekNumber: targets.weekNumber + 1,

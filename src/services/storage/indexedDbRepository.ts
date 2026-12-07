@@ -343,6 +343,7 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
       if (existing && existing.initialized) {
         if (
           this.enableSeedMigration &&
+          !existing.seedRemoved &&
           (existing.seedRevision ?? 1) < CURRENT_SEED_REVISION
         ) {
           const migrated = mergeSeedEntriesIntoState(
@@ -481,6 +482,7 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
     return {
       schemaVersion: 1,
       exportedAt: new Date().toISOString(),
+      ...(state.seedRemoved ? { seedRemoved: true } : {}),
       profile: cloneState(state.profile),
       targets: cloneState(state.targets),
       presets: cloneState(state.presets),
@@ -508,6 +510,7 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
     const restored: FitnessAppState = {
       initialized: true,
       seedRevision: CURRENT_SEED_REVISION,
+      ...(validated.seedRemoved ? { seedRemoved: true } : {}),
       profile: cloneState(validated.profile),
       targets: cloneState(validated.targets),
       presets: cloneState(validated.presets),
@@ -551,6 +554,46 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
     });
   }
 
+  async removeSeedData(): Promise<FitnessAppState> {
+    return this.enqueue(async () => {
+      const state = await this.readStateForMutation();
+      const filteredMeals = state.meals.filter(
+        (m) => m.source !== 'seed' && !m.id.startsWith('seed-'),
+      );
+      const filteredWorkouts = state.workouts.filter(
+        (w) => !w.id.startsWith('seed-'),
+      );
+      const filteredWeighIns = state.weighIns.filter(
+        (w) => !w.id.startsWith('seed-'),
+      );
+      const hasCycleWeighIn = filteredWeighIns.some(
+        (w) => w.date >= state.profile.startDate,
+      );
+      const nextWeighIns = hasCycleWeighIn
+        ? filteredWeighIns
+        : [
+            ...filteredWeighIns,
+            {
+              id: `baseline-weighin-${state.profile.startDate}`,
+              date: state.profile.startDate,
+              weightKg: state.profile.startWeightKg,
+              isFasted: true,
+              notes: 'Starting baseline',
+              createdAt: new Date().toISOString(),
+            },
+          ];
+
+      const cleaned: FitnessAppState = {
+        ...state,
+        seedRemoved: true,
+        meals: filteredMeals,
+        workouts: filteredWorkouts,
+        weighIns: nextWeighIns,
+      };
+      return this.writePersistedState(cleaned);
+    });
+  }
+
   async resetToSeed(): Promise<FitnessAppState> {
     return this.enqueue(async () => {
       const { state: existing } = await this.readPersistedState();
@@ -574,7 +617,10 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
             }
           : this.initialStateFactory();
       // Preserve existing auto-backup when resetting, overwrite primary with fresh seed
-      return this.writePersistedState(seed, { skipAutoBackup: true });
+      return this.writePersistedState(
+        { ...seed, seedRemoved: false },
+        { skipAutoBackup: true },
+      );
     });
   }
 }

@@ -517,6 +517,144 @@ describe('mergeCloudAndLocalBackup', () => {
     );
     expect(merged.nextState.meals.some((m) => m.id === 'meal-pc-b')).toBe(true);
   });
+
+  it('strips local seed entries during offline merge when cloudBackup has seedRemoved=true', () => {
+    const seed = createInitialSeedState();
+    const localState: FitnessAppState = {
+      ...seed,
+      stateRevision: 3,
+      lastModifiedAt: '2026-12-07T04:00:00.000Z',
+      meals: [
+        ...seed.meals,
+        {
+          id: 'meal-phone-new',
+          date: '2026-12-07',
+          time: '12:15',
+          name: 'Phone Snack',
+          calories: 180,
+          proteinG: 12,
+          carbsG: 20,
+          fatG: 5,
+          source: 'manual',
+          isCaffeinated: false,
+          createdAt: '2026-12-07T04:15:00.000Z',
+        },
+      ],
+    };
+
+    const cloudBackup = {
+      ...makeBackupFromSeed({ name: 'AJ', extraMeals: 1 }),
+      seedRemoved: true,
+      meals: [
+        {
+          id: 'meal-cloud-lunch',
+          date: '2026-12-07',
+          time: '12:05',
+          name: 'Cloud Lunch',
+          calories: 490,
+          proteinG: 32,
+          carbsG: 46,
+          fatG: 19,
+          source: 'manual' as const,
+          isCaffeinated: false,
+          createdAt: '2026-12-07T04:05:00.000Z',
+        },
+      ],
+      workouts: [],
+      weighIns: [
+        {
+          id: 'baseline-weighin-2026-12-07',
+          date: '2026-12-07',
+          weightKg: 82.7,
+          isFasted: true,
+          notes: 'Starting baseline',
+          createdAt: '2026-12-07T04:10:00.000Z',
+        },
+      ],
+    };
+
+    const merged = mergeCloudAndLocalBackup(
+      localState,
+      cloudBackup,
+      11,
+      '2026-12-07T04:11:00.000Z',
+      2,
+    );
+
+    expect(merged.nextState.seedRemoved).toBe(true);
+    expect(merged.nextState.meals.some((m) => m.id.startsWith('seed-'))).toBe(
+      false,
+    );
+    expect(merged.nextState.workouts.some((w) => w.id.startsWith('seed-'))).toBe(
+      false,
+    );
+    expect(merged.nextState.weighIns.some((w) => w.id.startsWith('seed-'))).toBe(
+      false,
+    );
+    expect(merged.nextState.meals.some((m) => m.id === 'meal-phone-new')).toBe(
+      true,
+    );
+    expect(merged.nextState.meals.some((m) => m.id === 'meal-cloud-lunch')).toBe(
+      true,
+    );
+  });
+});
+
+describe('Starting point alignment & Remove Seed Data', () => {
+  it('updates baseline weigh-in, Progress chart start date/weight, and strips seed data via Settings', async () => {
+    const user = userEvent.setup();
+    render(<App initialTab="settings" initialDate="2026-12-07" />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Profile & Targets')).toBeInTheDocument();
+    });
+
+    // Update Start Weight to 82.7 and Start Date to 2026-12-07
+    const startWeightInput = screen.getByLabelText('Start Weight (kg)');
+    await user.clear(startWeightInput);
+    await user.type(startWeightInput, '82.7');
+    const startDateInput = screen.getByLabelText('Start Date');
+    await user.clear(startDateInput);
+    await user.type(startDateInput, '2026-12-07');
+    await user.click(
+      screen.getByRole('button', { name: 'Save Profile & Targets' }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Profile & targets saved.')).toBeInTheDocument();
+    });
+
+    // Remove Seed Data button is visible and strips Nov 24-26 seed entries
+    const removeSeedBtn = screen.getByRole('button', {
+      name: 'Remove Seed Data',
+    });
+    await user.click(removeSeedBtn);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Removed Nov 24–26 seed data and aligned baseline weight.',
+        ),
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole('button', { name: 'Remove Seed Data' }),
+    ).not.toBeInTheDocument();
+
+    // Switch to Progress tab -> Current Weight & chart start date reflect 82.7 kg & 12-07 (not 84.0 kg / 11-24)
+    await user.click(screen.getByRole('button', { name: 'Progress' }));
+    await waitFor(() => {
+      expect(screen.getByText('Weight Trajectory')).toBeInTheDocument();
+    });
+
+    const chart = screen.getByRole('img', {
+      name: 'Weight trend versus target trajectory chart',
+    });
+    expect(chart).toHaveTextContent('12-07');
+    expect(chart).not.toHaveTextContent('11-24');
+    expect(screen.queryByText('2026-11-24')).not.toBeInTheDocument();
+    expect(screen.getByText(/start 82\.7 kg/i)).toBeInTheDocument();
+  });
 });
 
 describe('End-to-end Cloud Sync across simulated Device A & Device B', () => {

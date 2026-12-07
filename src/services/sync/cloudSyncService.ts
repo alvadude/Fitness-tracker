@@ -149,22 +149,32 @@ export function generateRandomSyncCode(): string {
   return `ft-${chars.slice(0, 4).join('')}-${chars.slice(4, 8).join('')}-${chars.slice(8, 12).join('')}`;
 }
 
+export function isSeedMeal(m: MealEntry): boolean {
+  return m.source === 'seed' || m.id.startsWith('seed-');
+}
+
+export function isSeedWorkout(w: WorkoutSession): boolean {
+  return w.id.startsWith('seed-');
+}
+
+export function isSeedWeighIn(w: WeighInEntry): boolean {
+  return w.id.startsWith('seed-');
+}
+
 export function isUnmodifiedInitialState(state: FitnessAppState): boolean {
-  if ((state.stateRevision ?? 0) > 1 || state.weeklyPlan) {
+  if (state.seedRemoved || (state.stateRevision ?? 0) > 1 || state.weeklyPlan) {
     return false;
   }
-  const hasUserMeals = state.meals.some(
-    (m) => m.source !== 'seed' && !m.id.startsWith('seed-'),
-  );
+  const hasUserMeals = state.meals.some((m) => !isSeedMeal(m));
   if (hasUserMeals) {
     return false;
   }
-  const hasUserWorkouts = state.workouts.some((w) => !w.id.startsWith('seed-'));
+  const hasUserWorkouts = state.workouts.some((w) => !isSeedWorkout(w));
   if (hasUserWorkouts) {
     return false;
   }
   const hasUserWeighIns = state.weighIns.some(
-    (w) => !w.id.startsWith('seed-') && !w.id.startsWith('baseline-weighin-'),
+    (w) => !isSeedWeighIn(w) && !w.id.startsWith('baseline-weighin-'),
   );
   return !hasUserWeighIns;
 }
@@ -177,6 +187,7 @@ function backupToAppState(
   return {
     initialized: true,
     seedRevision: CURRENT_SEED_REVISION,
+    ...(backup.seedRemoved ? { seedRemoved: true } : {}),
     stateRevision,
     lastModifiedAt,
     profile: backup.profile,
@@ -371,18 +382,35 @@ export function mergeCloudAndLocalBackup(
     cloudBackup.weeklyPlan,
     preferLocal,
   );
+  const seedRemoved = Boolean(localState.seedRemoved || cloudBackup.seedRemoved);
+  const mergedMeals = unionMeals(localState.meals, cloudBackup.meals);
+  const mergedWorkouts = unionWorkouts(
+    localState.workouts,
+    cloudBackup.workouts,
+  );
+  const mergedWeighIns = unionWeighIns(
+    localState.weighIns,
+    cloudBackup.weighIns,
+  );
   const targetRevision = Math.max(localRev, cloudRevision) + 1;
   const nextState: FitnessAppState = {
     initialized: true,
     seedRevision: CURRENT_SEED_REVISION,
+    ...(seedRemoved ? { seedRemoved: true } : {}),
     stateRevision: targetRevision,
     lastModifiedAt: new Date().toISOString(),
     profile: primary.profile,
     targets: primary.targets,
     presets: unionPresets(localState.presets, cloudBackup.presets),
-    meals: unionMeals(localState.meals, cloudBackup.meals),
-    workouts: unionWorkouts(localState.workouts, cloudBackup.workouts),
-    weighIns: unionWeighIns(localState.weighIns, cloudBackup.weighIns),
+    meals: seedRemoved
+      ? mergedMeals.filter((m) => !isSeedMeal(m))
+      : mergedMeals,
+    workouts: seedRemoved
+      ? mergedWorkouts.filter((w) => !isSeedWorkout(w))
+      : mergedWorkouts,
+    weighIns: seedRemoved
+      ? mergedWeighIns.filter((w) => !isSeedWeighIn(w))
+      : mergedWeighIns,
     settings: primary.settings,
     ...(mergedPlan ? { weeklyPlan: mergedPlan } : {}),
   };
@@ -506,6 +534,7 @@ export async function syncAllProfilesWithCloud(options: {
         const backupPayload = validateBackupPayload({
           schemaVersion: 1,
           exportedAt: new Date().toISOString(),
+          ...(mergeResult.nextState.seedRemoved ? { seedRemoved: true } : {}),
           profile: mergeResult.nextState.profile,
           targets: mergeResult.nextState.targets,
           presets: mergeResult.nextState.presets,
