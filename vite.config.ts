@@ -67,9 +67,18 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        manualChunks: {
-          'vendor-react': ['react', 'react-dom'],
-          'vendor-icons': ['lucide-react'],
+        manualChunks(id: string) {
+          const norm = id.replace(/\\/g, '/');
+          if (norm.includes('/node_modules/')) {
+            return 'vendor';
+          }
+          if (
+            norm.includes('/src/services/ai/') ||
+            norm.includes('/src/domain/')
+          ) {
+            return 'domain-ai';
+          }
+          return undefined;
         },
       },
     },

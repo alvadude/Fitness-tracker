@@ -85,6 +85,10 @@ export function QuickAddSheet({
   const [newPresetServing, setNewPresetServing] = useState('1 serving');
   const [comboName, setComboName] = useState('');
   const [showComboForm, setShowComboForm] = useState(false);
+  const [presetQuery, setPresetQuery] = useState('');
+  const [presetCategoryFilter, setPresetCategoryFilter] = useState<
+    'all' | 'protein' | 'carb' | 'drink' | 'custom'
+  >('all');
 
   useEffect(() => {
     if (!isOpen) return;
@@ -100,6 +104,8 @@ export function QuickAddSheet({
     setNewPresetServing('1 serving');
     setComboName('');
     setShowComboForm(false);
+    setPresetQuery('');
+    setPresetCategoryFilter('all');
 
     if (initialMode === 'edit' && editingMeal) {
       setActiveMode('manual');
@@ -535,8 +541,61 @@ export function QuickAddSheet({
 
         {activeMode === 'presets' && !isEditMode ? (
           <div className="space-y-2.5">
+            {!showNewPresetForm && (
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  aria-label="Search food presets"
+                  placeholder="Search presets..."
+                  value={presetQuery}
+                  onChange={(e) => setPresetQuery(e.target.value)}
+                  className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ['all', 'All'],
+                      ['protein', 'Protein'],
+                      ['carb', 'Carbs'],
+                      ['drink', 'Drinks'],
+                      ['custom', 'Custom'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-label={`Filter presets: ${label}`}
+                      aria-pressed={presetCategoryFilter === key}
+                      onClick={() => setPresetCategoryFilter(key)}
+                      className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold transition-colors ${
+                        presetCategoryFilter === key
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {!showNewPresetForm &&
-              state.presets.map((preset) => {
+              state.presets
+                .filter((preset) => {
+                  if (
+                    presetCategoryFilter !== 'all' &&
+                    preset.category !== presetCategoryFilter
+                  ) {
+                    return false;
+                  }
+                  const q = presetQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    preset.name.toLowerCase().includes(q) ||
+                    preset.servingLabel.toLowerCase().includes(q)
+                  );
+                })
+                .map((preset) => {
                 const variant = getPresetVariant(preset);
                 const isCaffeinatedPreset = preset.supportsCaffeineToggle
                   ? variant === 'caffeinated'

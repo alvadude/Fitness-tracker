@@ -464,6 +464,51 @@ export function SettingsView({
     }
   };
 
+  const handleExportCsvSummary = () => {
+    setBackupError(null);
+    setBackupStatus(null);
+    const allDates = new Set<string>();
+    for (const m of state.meals) allDates.add(m.date);
+    for (const w of state.weighIns) allDates.add(w.date);
+    for (const wo of state.workouts) allDates.add(wo.date);
+    for (const d of Object.keys(state.dailyMetrics ?? {})) allDates.add(d);
+
+    const sortedDates = Array.from(allDates).sort((a, b) => a.localeCompare(b));
+    const rows = [
+      'Date,WeightKg,WaistCm,Calories,ProteinG,CarbsG,FatG,WaterMl,Steps,WorkoutCompleted',
+    ];
+    for (const date of sortedDates) {
+      const dayMeals = state.meals.filter((m) => m.date === date);
+      const kcal = Math.round(dayMeals.reduce((s, m) => s + m.calories, 0));
+      const p = Math.round(dayMeals.reduce((s, m) => s + m.proteinG, 0) * 10) / 10;
+      const c = Math.round(dayMeals.reduce((s, m) => s + m.carbsG, 0) * 10) / 10;
+      const f = Math.round(dayMeals.reduce((s, m) => s + m.fatG, 0) * 10) / 10;
+      const weighIn = state.weighIns.find((w) => w.date === date);
+      const workout = state.workouts.find((w) => w.date === date);
+      const metrics = state.dailyMetrics?.[date];
+      rows.push(
+        [
+          date,
+          weighIn ? weighIn.weightKg : '',
+          weighIn?.waistCm ?? '',
+          kcal,
+          p,
+          c,
+          f,
+          metrics?.waterMl ?? 0,
+          metrics?.steps ?? 0,
+          workout?.completed ? 'Yes' : 'No',
+        ].join(','),
+      );
+    }
+    triggerTextFileDownload(
+      `fittrack-summary-${selectedDate}.csv`,
+      rows.join('\n'),
+      'text/csv;charset=utf-8',
+    );
+    setBackupStatus('CSV summary exported.');
+  };
+
   const handleImportBackup = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) {
@@ -1702,6 +1747,15 @@ export function SettingsView({
             className="min-h-[44px] flex-1 rounded-xl bg-slate-800 px-4 text-xs font-semibold text-slate-100 ring-1 ring-slate-700 transition-colors hover:bg-slate-700 disabled:opacity-60"
           >
             Export JSON Backup
+          </button>
+
+          <button
+            type="button"
+            disabled={isBusyBackup}
+            onClick={handleExportCsvSummary}
+            className="min-h-[44px] flex-1 rounded-xl bg-slate-800 px-4 text-xs font-semibold text-slate-100 ring-1 ring-slate-700 transition-colors hover:bg-slate-700 disabled:opacity-60"
+          >
+            Export CSV Summary
           </button>
 
           <label className="flex min-h-[44px] flex-1 cursor-pointer items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-4 text-xs font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/25">

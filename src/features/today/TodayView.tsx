@@ -36,6 +36,15 @@ function getCurrentHHmm(): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
+function getMealPeriodLabel(timeHHmm: string): string {
+  const hour = Number(timeHHmm.split(':')[0]);
+  if (!Number.isFinite(hour)) return 'Meal';
+  if (hour < 11) return 'Breakfast';
+  if (hour < 15) return 'Lunch';
+  if (hour < 18) return 'Snack';
+  return 'Dinner';
+}
+
 export function TodayView() {
   const {
     state,
@@ -567,9 +576,25 @@ export function TodayView() {
       {/* Daily Meal Log CRUD */}
       <div className="min-w-0 space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-200">
-            Meals ({dayMeals.length})
-          </h3>
+          <div>
+            <h3 className="text-sm font-semibold text-slate-200">
+              Meals ({dayMeals.length})
+            </h3>
+            {logged.calories > 0 && (
+              <p className="text-[11px] text-slate-400">
+                Split:{' '}
+                {(() => {
+                  const macroKcal =
+                    logged.proteinG * 4 + logged.carbsG * 4 + logged.fatG * 9;
+                  const denom = macroKcal > 0 ? macroKcal : 1;
+                  const pPct = Math.round(((logged.proteinG * 4) / denom) * 100);
+                  const cPct = Math.round(((logged.carbsG * 4) / denom) * 100);
+                  const fPct = Math.max(0, 100 - pPct - cPct);
+                  return `P ${pPct}% · C ${cPct}% · F ${fPct}%`;
+                })()}
+              </p>
+            )}
+          </div>
           <div className="flex items-center gap-1.5">
             {yesterdayMeals.length > 0 && (
               <button
@@ -618,6 +643,9 @@ export function TodayView() {
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="rounded-md bg-slate-800 px-1.5 py-0.5 text-[11px] font-semibold text-slate-300">
                         {meal.time}
+                      </span>
+                      <span className="rounded-md bg-slate-800/60 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+                        {getMealPeriodLabel(meal.time)}
                       </span>
                       {meal.source === 'ai_photo' && (
                         <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">

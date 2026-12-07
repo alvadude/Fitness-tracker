@@ -293,4 +293,36 @@ describe('Today, Training, and Progress UI enhancements', () => {
     expect(screen.getByText('Waist 91 cm')).toBeInTheDocument();
     expect(screen.getByText('Streaks & Strength Progress')).toBeInTheDocument();
   });
+
+  it('filters Quick Add presets by search/category and exports CSV summary in Settings', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:csv-test');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    const repo = new IndexedDbRepository({
+      localStorageKey: 'test_enhancements_presets_csv',
+    });
+
+    render(<App repository={repo} initialTab="today" initialDate="2026-11-24" />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Macros · 2026-11-24')).toBeInTheDocument();
+    });
+
+    // Quick Add preset search
+    await user.click(screen.getByRole('button', { name: 'Quick Add' }));
+    await user.type(screen.getByLabelText('Search food presets'), 'Black Coffee');
+    expect(screen.getByText('Black Coffee')).toBeInTheDocument();
+    expect(
+      screen.queryByText('White Rice (1 cup cooked)'),
+    ).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+
+    // Export CSV Summary in Settings
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Export CSV Summary' }),
+    );
+    expect(screen.getByText('CSV summary exported.')).toBeInTheDocument();
+  });
 });
