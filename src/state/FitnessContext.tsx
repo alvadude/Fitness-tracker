@@ -96,6 +96,7 @@ export interface FitnessContextValue {
   exportBackupJson: () => Promise<string>;
   importBackupJson: (jsonText: string) => Promise<void>;
   appendLogsFromImport: (rawText: string) => Promise<MergeImportSummary>;
+  reloadFromStorage: () => Promise<void>;
   resetAllToSeed: () => Promise<void>;
 }
 
@@ -217,6 +218,8 @@ export function FitnessProvider({
         await repo.upsertMeal(meal);
         const nextState: FitnessAppState = {
           ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
           meals: [...current.meals, meal],
         };
         if (activeRepoRef.current === repo) {
@@ -236,6 +239,8 @@ export function FitnessProvider({
         const exists = current.meals.some((m) => m.id === meal.id);
         const nextState: FitnessAppState = {
           ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
           meals: exists
             ? current.meals.map((m) => (m.id === meal.id ? meal : m))
             : [...current.meals, meal],
@@ -263,6 +268,8 @@ export function FitnessProvider({
         await repo.deleteMeal(id);
         const nextState: FitnessAppState = {
           ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
           meals: current.meals.filter((m) => m.id !== id),
         };
         if (activeRepoRef.current === repo) {
@@ -286,6 +293,8 @@ export function FitnessProvider({
         await repo.savePresets(nextPresets);
         const nextState: FitnessAppState = {
           ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
           presets: nextPresets,
         };
         if (activeRepoRef.current === repo) {
@@ -305,6 +314,8 @@ export function FitnessProvider({
         await repo.savePresets(nextPresets);
         const nextState: FitnessAppState = {
           ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
           presets: nextPresets,
         };
         if (activeRepoRef.current === repo) {
@@ -341,6 +352,8 @@ export function FitnessProvider({
         const exists = current.workouts.some((w) => w.id === session.id);
         const nextState: FitnessAppState = {
           ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
           workouts: exists
             ? current.workouts.map((w) => (w.id === session.id ? session : w))
             : [...current.workouts, session],
@@ -379,6 +392,8 @@ export function FitnessProvider({
         const exists = current.workouts.some((w) => w.id === updated.id);
         const nextState: FitnessAppState = {
           ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
           workouts: exists
             ? current.workouts.map((w) => (w.id === updated.id ? updated : w))
             : [...current.workouts, updated],
@@ -415,6 +430,8 @@ export function FitnessProvider({
             : [...current.weighIns, weighIn];
         const nextState: FitnessAppState = {
           ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
           weighIns: nextWeighIns,
         };
         if (activeRepoRef.current === repo) {
@@ -433,6 +450,8 @@ export function FitnessProvider({
         await repo.deleteWeighIn(id);
         const nextState: FitnessAppState = {
           ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
           weighIns: current.weighIns.filter((w) => w.id !== id),
         };
         if (activeRepoRef.current === repo) {
@@ -450,6 +469,8 @@ export function FitnessProvider({
         await repo.saveProfile(profile);
         const nextState: FitnessAppState = {
           ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
           profile,
         };
         if (activeRepoRef.current === repo) {
@@ -467,6 +488,8 @@ export function FitnessProvider({
         await repo.saveTargets(targets);
         const nextState: FitnessAppState = {
           ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
           targets,
         };
         if (activeRepoRef.current === repo) {
@@ -488,6 +511,8 @@ export function FitnessProvider({
         await repo.saveSettings(nextSettings);
         const nextState: FitnessAppState = {
           ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
           settings: nextSettings,
         };
         if (activeRepoRef.current === repo) {
@@ -543,6 +568,8 @@ export function FitnessProvider({
 
         const nextState: FitnessAppState = {
           ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
           weeklyPlan: plan,
           workouts: nextWorkouts,
         };
@@ -597,6 +624,8 @@ export function FitnessProvider({
         const exists = current.workouts.some((w) => w.id === updatedWorkout.id);
         const nextState: FitnessAppState = {
           ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
           weeklyPlan: nextWeeklyPlan,
           workouts: exists
             ? current.workouts.map((w) =>
@@ -691,12 +720,32 @@ export function FitnessProvider({
         }
 
         if (activeRepoRef.current === repo) {
-          stateRef.current = summary.nextState;
-          setState(summary.nextState);
+          const bumped: FitnessAppState = {
+            ...summary.nextState,
+            stateRevision: (current.stateRevision ?? 0) + 1,
+            lastModifiedAt: new Date().toISOString(),
+          };
+          stateRef.current = bumped;
+          setState(bumped);
         }
         return summary;
       }),
     [enqueueMutation, hydrateRepo, repo],
+  );
+
+  const reloadFromStorage = useCallback(
+    () =>
+      enqueueMutation(async () => {
+        const fresh = await repo.getState();
+        if (activeRepoRef.current === repo) {
+          hydratedRepoRef.current = repo;
+          stateRef.current = fresh;
+          setState(fresh);
+          setIsLoading(false);
+          setError(null);
+        }
+      }),
+    [enqueueMutation, repo],
   );
 
   const resetAllToSeed = useCallback(
@@ -756,6 +805,7 @@ export function FitnessProvider({
       exportBackupJson,
       importBackupJson,
       appendLogsFromImport,
+      reloadFromStorage,
       resetAllToSeed,
     }),
     [
@@ -784,6 +834,7 @@ export function FitnessProvider({
       exportBackupJson,
       importBackupJson,
       appendLogsFromImport,
+      reloadFromStorage,
       resetAllToSeed,
     ],
   );

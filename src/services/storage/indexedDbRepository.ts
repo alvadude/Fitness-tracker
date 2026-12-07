@@ -524,6 +524,33 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
     });
   }
 
+  async saveSyncedState(
+    state: FitnessAppState,
+    targetRevision: number,
+  ): Promise<FitnessAppState> {
+    return this.enqueue(async () => {
+      const nextRev = Math.max(
+        targetRevision,
+        state.stateRevision ?? 0,
+        this.memoryFallback?.stateRevision ?? 0,
+        1,
+      );
+      const snapshot = cloneState<FitnessAppState>({
+        ...state,
+        initialized: true,
+        seedRevision: CURRENT_SEED_REVISION,
+        stateRevision: nextRev,
+        lastModifiedAt: state.lastModifiedAt ?? new Date().toISOString(),
+      });
+      this.memoryFallback = snapshot;
+      this.writeToLocalStorageKey(this.localStorageKey, snapshot);
+      await this.writeToIndexedDbKey(this.recordKey, snapshot);
+      this.writeToLocalStorageKey(this.backupLocalStorageKey, snapshot);
+      await this.writeToIndexedDbKey(this.backupRecordKey, snapshot);
+      return cloneState(snapshot);
+    });
+  }
+
   async resetToSeed(): Promise<FitnessAppState> {
     return this.enqueue(async () => {
       const { state: existing } = await this.readPersistedState();

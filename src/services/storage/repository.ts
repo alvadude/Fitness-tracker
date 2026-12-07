@@ -31,6 +31,10 @@ export interface FitnessStorageAdapter {
   deleteWeighIn(weighInId: string): Promise<void>;
   saveSettings(settings: AppSettings): Promise<void>;
   saveWeeklyPlan?(plan: WeeklyWorkoutPlan | undefined): Promise<void>;
+  saveSyncedState?(
+    state: FitnessAppState,
+    targetRevision: number,
+  ): Promise<FitnessAppState>;
   exportBackup(): Promise<FitnessBackupPayload>;
   importBackup(rawPayload: unknown): Promise<FitnessAppState>;
   resetToSeed(): Promise<FitnessAppState>;
@@ -650,6 +654,9 @@ export function validateBackupPayload(raw: unknown): FitnessBackupPayload {
           : [],
         customNotes:
           typeof wp.customNotes === 'string' ? wp.customNotes : undefined,
+        ...(typeof wp.modelUsed === 'string' && wp.modelUsed.trim()
+          ? { modelUsed: wp.modelUsed.trim() }
+          : {}),
         days,
         dailyStatusByDate,
       };

@@ -24,6 +24,10 @@ import {
   triggerTextFileDownload,
   type NotificationPermissionState,
 } from '../../services/notifications/reminderService';
+import {
+  generateRandomSyncCode,
+  type CloudSnapshotMetadata,
+} from '../../services/sync/cloudSyncService';
 import { useFitness } from '../../state/FitnessContext';
 
 interface ProfileDraft {
@@ -93,16 +97,30 @@ function readUploadedTextFile(file: File): Promise<string> {
   });
 }
 
+export interface SettingsCloudSyncProps {
+  syncCode: string;
+  status: 'idle' | 'syncing' | 'synced' | 'error';
+  lastSyncedAt: string | null;
+  error: string | null;
+  onConnectAndSync: (code: string) => Promise<void>;
+  onSyncNow: () => Promise<void>;
+  onDisconnect: () => void;
+  onListSnapshots: () => Promise<CloudSnapshotMetadata[]>;
+  onRestoreSnapshot: (snapshotId: number) => Promise<void>;
+}
+
 export interface SettingsViewProps {
   activeProfileName?: string;
   isSeededDefaultProfile?: boolean;
   onOpenProfileSwitcher?: (mode: 'list' | 'create') => void;
+  cloudSync?: SettingsCloudSyncProps;
 }
 
 export function SettingsView({
   activeProfileName,
   isSeededDefaultProfile = true,
   onOpenProfileSwitcher,
+  cloudSync,
 }: SettingsViewProps = {}) {
   const {
     state,
@@ -149,6 +167,28 @@ export function SettingsView({
   const [appendError, setAppendError] = useState<string | null>(null);
   const [isBusyAppend, setIsBusyAppend] = useState<boolean>(false);
   const [inviteStatus, setInviteStatus] = useState<string | null>(null);
+
+  const [syncCodeDraft, setSyncCodeDraft] = useState<string>(
+    () => cloudSync?.syncCode ?? '',
+  );
+  const [syncedCloudCode, setSyncedCloudCode] = useState<string>(
+    () => cloudSync?.syncCode ?? '',
+  );
+  const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+  const [cloudLocalError, setCloudLocalError] = useState<string | null>(null);
+  const [isBusyCloud, setIsBusyCloud] = useState<boolean>(false);
+  const [snapshots, setSnapshots] = useState<CloudSnapshotMetadata[] | null>(
+    null,
+  );
+  const [isLoadingSnapshots, setIsLoadingSnapshots] = useState<boolean>(false);
+  const [restoringSnapshotId, setRestoringSnapshotId] = useState<number | null>(
+    null,
+  );
+
+  if (cloudSync && syncedCloudCode !== cloudSync.syncCode) {
+    setSyncedCloudCode(cloudSync.syncCode);
+    setSyncCodeDraft(cloudSync.syncCode);
+  }
 
   const [syncedProfile, setSyncedProfile] = useState<UserProfile>(state.profile);
   const [syncedTargets, setSyncedTargets] = useState<MacroTargets>(state.targets);
@@ -570,6 +610,113 @@ export function SettingsView({
     }
   };
 
+  const handleGenerateSyncCode = () => {
+    const generated = generateRandomSyncCode();
+    setSyncCodeDraft(generated);
+    setCloudLocalError(null);
+    setCloudNotice(
+      'Generated a new household sync code. Tap Enable & Sync Now to back up to the cloud.',
+    );
+  };
+
+  const handleCopySyncCode = async () => {
+    const code = syncCodeDraft.trim();
+    if (!code) {
+      setCloudLocalError('Enter or generate a sync code first.');
+      return;
+    }
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code);
+        setCloudNotice('Sync code copied! Enter this same code on your other phone or PC.');
+      } else {
+        setCloudNotice(`Sync code: ${code}`);
+      }
+    } catch {
+      setCloudNotice(`Sync code: ${code}`);
+    }
+  };
+
+  const handleCloudSyncAction = async () => {
+    if (!cloudSync) return;
+    setCloudLocalError(null);
+    setCloudNotice(null);
+    const trimmed = syncCodeDraft.trim();
+    if (trimmed.length < 6) {
+      setCloudLocalError('Sync code must be at least 6 characters.');
+      return;
+    }
+    setIsBusyCloud(true);
+    try {
+      if (!cloudSync.syncCode || trimmed !== cloudSync.syncCode) {
+        await cloudSync.onConnectAndSync(trimmed);
+        setCloudNotice(
+          'Cloud sync enabled! All profiles are backed up to Cloudflare D1.',
+        );
+      } else {
+        await cloudSync.onSyncNow();
+        setCloudNotice('Cloud sync completed.');
+      }
+    } catch (err: unknown) {
+      setCloudLocalError(
+        err instanceof Error ? err.message : 'Cloud sync failed.',
+      );
+    } finally {
+      setIsBusyCloud(false);
+    }
+  };
+
+  const handleDisconnectCloud = () => {
+    if (!cloudSync) return;
+    cloudSync.onDisconnect();
+    setSyncCodeDraft('');
+    setSnapshots(null);
+    setCloudLocalError(null);
+    setCloudNotice(
+      'Disconnected from cloud sync on this device. Your local data remains intact.',
+    );
+  };
+
+  const handleLoadSnapshots = async () => {
+    if (!cloudSync) return;
+    setCloudLocalError(null);
+    setIsLoadingSnapshots(true);
+    try {
+      const list = await cloudSync.onListSnapshots();
+      setSnapshots(list);
+      if (list.length === 0) {
+        setCloudNotice(
+          'No prior cloud snapshots yet. Snapshots are created automatically whenever changes sync.',
+        );
+      }
+    } catch (err: unknown) {
+      setCloudLocalError(
+        err instanceof Error ? err.message : 'Failed to load cloud snapshots.',
+      );
+    } finally {
+      setIsLoadingSnapshots(false);
+    }
+  };
+
+  const handleRestoreCloudSnapshot = async (snapshotId: number) => {
+    if (!cloudSync) return;
+    setCloudLocalError(null);
+    setCloudNotice(null);
+    setRestoringSnapshotId(snapshotId);
+    try {
+      await cloudSync.onRestoreSnapshot(snapshotId);
+      setCloudNotice('Cloud snapshot restored successfully.');
+      const refreshed = await cloudSync.onListSnapshots();
+      setSnapshots(refreshed);
+    } catch (err: unknown) {
+      setCloudLocalError(
+        err instanceof Error ? err.message : 'Failed to restore snapshot.',
+      );
+    } finally {
+      setRestoringSnapshotId(null);
+    }
+  };
+
   const handleConfirmReset = async () => {
     setBackupError(null);
     setBackupStatus(null);
@@ -641,6 +788,179 @@ export function SettingsView({
               className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200"
             >
               {inviteStatus}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 0b. Cloud Backup & Cross-Device Sync */}
+      {cloudSync && (
+        <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">
+                Cloud Backup &amp; Cross-Device Sync
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Automatically backs up all household profiles to Cloudflare D1
+                so browser resets never lose your logs.
+              </p>
+            </div>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                cloudSync.status === 'error'
+                  ? 'bg-rose-500/15 text-rose-300'
+                  : cloudSync.status === 'syncing' || isBusyCloud
+                    ? 'bg-cyan-500/15 text-cyan-300'
+                    : cloudSync.syncCode.trim().length >= 6
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : 'bg-slate-800 text-slate-400'
+              }`}
+            >
+              {cloudSync.status === 'syncing' || isBusyCloud
+                ? 'Syncing...'
+                : cloudSync.syncCode.trim().length >= 6
+                  ? 'Cloud Sync Active'
+                  : 'Local Only'}
+            </span>
+          </div>
+
+          {(cloudLocalError || cloudSync.error) && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200"
+            >
+              {cloudLocalError || cloudSync.error}
+            </div>
+          )}
+
+          {cloudNotice && (
+            <div
+              role="status"
+              className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200"
+            >
+              {cloudNotice}
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="cloud-sync-code"
+              className="block text-xs text-slate-400"
+            >
+              Household Sync Code
+            </label>
+            <input
+              id="cloud-sync-code"
+              type="text"
+              aria-label="Household Sync Code"
+              value={syncCodeDraft}
+              onChange={(e) => setSyncCodeDraft(e.target.value)}
+              placeholder="e.g. ft-7k9m-p2x4-w8n3"
+              autoComplete="off"
+              className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={isBusyCloud}
+              onClick={handleGenerateSyncCode}
+              className="min-h-[44px] flex-1 rounded-xl border border-slate-700 bg-slate-800 px-3 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:opacity-60"
+            >
+              Generate Code
+            </button>
+            <button
+              type="button"
+              disabled={isBusyCloud}
+              onClick={() => void handleCopySyncCode()}
+              className="min-h-[44px] flex-1 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/25 disabled:opacity-60"
+            >
+              Copy Code
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={isBusyCloud || cloudSync.status === 'syncing'}
+              onClick={() => void handleCloudSyncAction()}
+              className="min-h-[44px] flex-1 rounded-xl bg-emerald-500 px-4 text-xs font-bold text-slate-950 transition-colors hover:bg-emerald-400 disabled:opacity-60"
+            >
+              {cloudSync.syncCode &&
+              syncCodeDraft.trim() === cloudSync.syncCode
+                ? 'Sync Now'
+                : 'Enable & Sync Now'}
+            </button>
+            {cloudSync.syncCode.trim().length >= 6 && (
+              <button
+                type="button"
+                disabled={isBusyCloud}
+                onClick={handleDisconnectCloud}
+                className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-800 px-3 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-700 disabled:opacity-60"
+              >
+                Disconnect
+              </button>
+            )}
+          </div>
+
+          {cloudSync.lastSyncedAt && (
+            <p className="text-[11px] text-slate-400">
+              Last synced:{' '}
+              <span className="text-slate-300">
+                {new Date(cloudSync.lastSyncedAt).toLocaleString()}
+              </span>
+            </p>
+          )}
+
+          {cloudSync.syncCode.trim().length >= 6 && (
+            <div className="space-y-2 border-t border-slate-800 pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-200">
+                  Cloud Recovery Snapshots
+                </span>
+                <button
+                  type="button"
+                  disabled={isLoadingSnapshots}
+                  onClick={() => void handleLoadSnapshots()}
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:opacity-60"
+                >
+                  {isLoadingSnapshots ? 'Loading...' : 'View Cloud Snapshots'}
+                </button>
+              </div>
+
+              {snapshots && snapshots.length > 0 && (
+                <ul className="space-y-2">
+                  {snapshots.map((snap) => (
+                    <li
+                      key={snap.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="font-medium text-slate-200">
+                          Rev {snap.stateRevision} ·{' '}
+                          {new Date(snap.createdAt).toLocaleString()}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {snap.mealCount} meals · {snap.workoutCount} workouts
+                          · {snap.weighInCount} weigh-ins
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={restoringSnapshotId === snap.id}
+                        onClick={() => void handleRestoreCloudSnapshot(snap.id)}
+                        className="min-h-[36px] rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 text-[11px] font-semibold text-amber-300 transition-colors hover:bg-amber-500/25 disabled:opacity-60"
+                      >
+                        {restoringSnapshotId === snap.id
+                          ? 'Restoring...'
+                          : 'Restore Snapshot'}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
         </div>

@@ -1,4 +1,4 @@
-import { ChevronDown, User } from 'lucide-react';
+import { ChevronDown, Cloud, CloudOff, RefreshCw, User } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BottomNav } from './components/BottomNav';
 import { formatIsoDateLocal } from './domain/training';
@@ -12,10 +12,23 @@ import type {
 import { ProfileSwitcherModal } from './features/profiles/ProfileSwitcherModal';
 import { ProgressView } from './features/progress/ProgressView';
 import { WeighInModal } from './features/progress/WeighInModal';
-import { SettingsView } from './features/settings/SettingsView';
+import {
+  SettingsView,
+  type SettingsCloudSyncProps,
+} from './features/settings/SettingsView';
 import { TodayView } from './features/today/TodayView';
 import { TrainingView } from './features/training/TrainingView';
 import { evaluateForegroundReminders } from './services/notifications/reminderService';
+import {
+  clearStoredCloudSyncCode,
+  deleteProfileFromCloud,
+  getCloudSyncMeta,
+  getStoredCloudSyncCode,
+  listCloudSnapshots,
+  restoreCloudSnapshot,
+  setStoredCloudSyncCode,
+  syncAllProfilesWithCloud,
+} from './services/sync/cloudSyncService';
 import {
   createNewProfileWithState,
   createRepositoryForProfile,
@@ -74,6 +87,18 @@ interface AppShellProps {
   profiles: readonly ProfileSummary[];
   activeProfileId: string;
   activeProfileSummary: ProfileSummary;
+  hasCustomRepository: boolean;
+  cloudSyncCode: string;
+  cloudSyncStatus: 'idle' | 'syncing' | 'synced' | 'error';
+  cloudLastSyncedAt: string | null;
+  cloudSyncError: string | null;
+  onRunCloudSync: (codeOverride?: string) => Promise<void>;
+  onConnectCloudSync: (code: string) => Promise<void>;
+  onDisconnectCloudSync: () => void;
+  onListCloudSnapshots: () => Promise<
+    import('./services/sync/cloudSyncService').CloudSnapshotMetadata[]
+  >;
+  onRestoreCloudSnapshot: (snapshotId: number) => Promise<void>;
   onOpenProfileModal: (mode: 'list' | 'create') => void;
   onSyncProfileName: (profileId: string, name: string) => void;
 }
@@ -82,6 +107,16 @@ function AppShell({
   initialTab = 'today',
   activeProfileId,
   activeProfileSummary,
+  hasCustomRepository,
+  cloudSyncCode,
+  cloudSyncStatus,
+  cloudLastSyncedAt,
+  cloudSyncError,
+  onRunCloudSync,
+  onConnectCloudSync,
+  onDisconnectCloudSync,
+  onListCloudSnapshots,
+  onRestoreCloudSnapshot,
   onOpenProfileModal,
   onSyncProfileName,
 }: AppShellProps) {
@@ -93,10 +128,121 @@ function AppShell({
     state,
     addOrUpdateWeighIn,
     updateSettings,
+    reloadFromStorage,
   } = useFitness();
   const [satModalDismissedDate, setSatModalDismissedDate] = useState<
     string | null
   >(null);
+  const lastSyncedRevisionRef = useRef<number | null>(null);
+  const mountedAutoSyncDoneRef = useRef<boolean>(false);
+
+  const triggerSyncAndReload = useCallback(
+    async (codeOverride?: string) => {
+      await onRunCloudSync(codeOverride);
+      await reloadFromStorage();
+    },
+    [onRunCloudSync, reloadFromStorage],
+  );
+
+  // Automatic background cloud sync on launch, focus, online & visibility (only when sync code is set and no custom test repo is injected)
+  useEffect(() => {
+    if (hasCustomRepository || cloudSyncCode.trim().length < 6 || !state.initialized) {
+      return;
+    }
+
+    if (!mountedAutoSyncDoneRef.current) {
+      mountedAutoSyncDoneRef.current = true;
+      lastSyncedRevisionRef.current = state.stateRevision ?? 0;
+      void triggerSyncAndReload();
+    }
+
+    const handleResumeSync = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
+      void triggerSyncAndReload();
+    };
+
+    window.addEventListener('focus', handleResumeSync);
+    window.addEventListener('online', handleResumeSync);
+    document.addEventListener('visibilitychange', handleResumeSync);
+    return () => {
+      window.removeEventListener('focus', handleResumeSync);
+      window.removeEventListener('online', handleResumeSync);
+      document.removeEventListener('visibilitychange', handleResumeSync);
+    };
+  }, [
+    hasCustomRepository,
+    cloudSyncCode,
+    state.initialized,
+    state.stateRevision,
+    triggerSyncAndReload,
+  ]);
+
+  // Debounced auto-push whenever local stateRevision advances
+  useEffect(() => {
+    if (hasCustomRepository || cloudSyncCode.trim().length < 6 || !state.initialized) {
+      return;
+    }
+    const rev = state.stateRevision ?? 0;
+    if (lastSyncedRevisionRef.current === null) {
+      lastSyncedRevisionRef.current = rev;
+      return;
+    }
+    if (rev <= lastSyncedRevisionRef.current) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      lastSyncedRevisionRef.current = rev;
+      void triggerSyncAndReload();
+    }, 1500);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    hasCustomRepository,
+    cloudSyncCode,
+    state.initialized,
+    state.stateRevision,
+    triggerSyncAndReload,
+  ]);
+
+  const settingsCloudSync = useMemo<SettingsCloudSyncProps>(
+    () => ({
+      syncCode: cloudSyncCode,
+      status: cloudSyncStatus,
+      lastSyncedAt: cloudLastSyncedAt,
+      error: cloudSyncError,
+      onConnectAndSync: async (code: string) => {
+        await onConnectCloudSync(code);
+        await reloadFromStorage();
+      },
+      onSyncNow: async () => {
+        await triggerSyncAndReload();
+      },
+      onDisconnect: onDisconnectCloudSync,
+      onListSnapshots: onListCloudSnapshots,
+      onRestoreSnapshot: async (snapshotId: number) => {
+        await onRestoreCloudSnapshot(snapshotId);
+        await reloadFromStorage();
+      },
+    }),
+    [
+      cloudSyncCode,
+      cloudSyncStatus,
+      cloudLastSyncedAt,
+      cloudSyncError,
+      onConnectCloudSync,
+      reloadFromStorage,
+      triggerSyncAndReload,
+      onDisconnectCloudSync,
+      onListCloudSnapshots,
+      onRestoreCloudSnapshot,
+    ],
+  );
 
   // Keep profile registry display name synced if edited in Settings
   useEffect(() => {
@@ -162,6 +308,39 @@ function AppShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {cloudSyncCode.trim().length >= 6 && (
+              <span
+                aria-label="Cloud sync status"
+                title={
+                  cloudSyncError ??
+                  (cloudLastSyncedAt
+                    ? `Cloud synced at ${cloudLastSyncedAt}`
+                    : 'Cloud sync enabled')
+                }
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-medium ${
+                  cloudSyncStatus === 'error'
+                    ? 'border-rose-500/40 bg-rose-950/40 text-rose-300'
+                    : cloudSyncStatus === 'syncing'
+                      ? 'border-cyan-500/40 bg-cyan-950/40 text-cyan-300'
+                      : 'border-emerald-500/30 bg-emerald-950/30 text-emerald-300'
+                }`}
+              >
+                {cloudSyncStatus === 'syncing' ? (
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                ) : cloudSyncStatus === 'error' ? (
+                  <CloudOff className="h-3 w-3" />
+                ) : (
+                  <Cloud className="h-3 w-3" />
+                )}
+                <span className="hidden sm:inline">
+                  {cloudSyncStatus === 'syncing'
+                    ? 'Syncing'
+                    : cloudSyncStatus === 'error'
+                      ? 'Offline'
+                      : 'Synced'}
+                </span>
+              </span>
+            )}
             <button
               type="button"
               aria-label="Switch or add profile"
@@ -201,6 +380,7 @@ function AppShell({
                 activeProfileName={displayName}
                 isSeededDefaultProfile={activeProfileSummary.isSeededDefault}
                 onOpenProfileSwitcher={onOpenProfileModal}
+                cloudSync={settingsCloudSync}
               />
             )}
           </>
@@ -233,6 +413,17 @@ export function App({ repository, initialTab = 'today', initialDate }: AppProps)
   const [profileModalMode, setProfileModalMode] = useState<'list' | 'create'>(
     () => (hasSetupQueryFlag() ? 'create' : 'list'),
   );
+  const [cloudSyncCode, setCloudSyncCode] = useState<string>(() =>
+    getStoredCloudSyncCode(),
+  );
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<
+    'idle' | 'syncing' | 'synced' | 'error'
+  >(() => (getStoredCloudSyncCode().trim().length >= 6 ? 'synced' : 'idle'));
+  const [cloudLastSyncedAt, setCloudLastSyncedAt] = useState<string | null>(
+    () => getCloudSyncMeta().lastSyncedAt ?? null,
+  );
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const syncInFlightRef = useRef<Promise<void> | null>(null);
 
   const repoCacheRef = useRef<Map<string, FitnessStorageAdapter>>(new Map());
 
@@ -291,13 +482,139 @@ export function App({ repository, initialTab = 'today', initialDate }: AppProps)
     [],
   );
 
-  const handleDeleteProfile = useCallback((profileId: string) => {
-    const { profiles: nextProfiles, nextActiveId } =
-      deleteProfileFromRegistry(profileId);
-    repoCacheRef.current.delete(profileId);
-    setProfiles(nextProfiles);
-    setActiveProfileIdState(nextActiveId);
+  const handleDeleteProfile = useCallback(
+    (profileId: string) => {
+      const { profiles: nextProfiles, nextActiveId } =
+        deleteProfileFromRegistry(profileId);
+      repoCacheRef.current.delete(profileId);
+      setProfiles(nextProfiles);
+      setActiveProfileIdState(nextActiveId);
+      if (!repository && cloudSyncCode.trim().length >= 6) {
+        void deleteProfileFromCloud(cloudSyncCode, profileId).catch(
+          () => undefined,
+        );
+      }
+    },
+    [repository, cloudSyncCode],
+  );
+
+  const getRepoForSync = useCallback(
+    (profile: ProfileSummary): FitnessStorageAdapter => {
+      if (repository && profile.id === activeProfileSummary.id) {
+        return repository;
+      }
+      const existing = repoCacheRef.current.get(profile.id);
+      if (existing) {
+        return existing;
+      }
+      const created = createRepositoryForProfile(profile);
+      repoCacheRef.current.set(profile.id, created);
+      return created;
+    },
+    [repository, activeProfileSummary.id],
+  );
+
+  const handleRunCloudSync = useCallback(
+    async (codeOverride?: string) => {
+      const code = (codeOverride ?? cloudSyncCode).trim();
+      if (code.length < 6) {
+        return;
+      }
+      if (syncInFlightRef.current) {
+        await syncInFlightRef.current;
+        return;
+      }
+      const task = (async () => {
+        setCloudSyncStatus('syncing');
+        setCloudSyncError(null);
+        try {
+          const result = await syncAllProfilesWithCloud({
+            syncCode: code,
+            activeProfileId: activeProfileSummary.id,
+            getRepositoryForProfile: getRepoForSync,
+          });
+          setProfiles(result.profiles);
+          setCloudLastSyncedAt(result.syncedAt);
+          setCloudSyncStatus('synced');
+        } catch (err: unknown) {
+          setCloudSyncStatus('error');
+          setCloudSyncError(
+            err instanceof Error ? err.message : 'Cloud sync failed.',
+          );
+          throw err;
+        } finally {
+          syncInFlightRef.current = null;
+        }
+      })();
+      syncInFlightRef.current = task;
+      await task.catch(() => undefined);
+    },
+    [cloudSyncCode, activeProfileSummary.id, getRepoForSync],
+  );
+
+  const handleConnectCloudSync = useCallback(
+    async (code: string) => {
+      const trimmed = code.trim();
+      if (trimmed.length < 6) {
+        throw new Error('Sync code must be at least 6 characters.');
+      }
+      setStoredCloudSyncCode(trimmed);
+      setCloudSyncCode(trimmed);
+      setCloudSyncStatus('syncing');
+      setCloudSyncError(null);
+      try {
+        const result = await syncAllProfilesWithCloud({
+          syncCode: trimmed,
+          activeProfileId: activeProfileSummary.id,
+          getRepositoryForProfile: getRepoForSync,
+        });
+        setProfiles(result.profiles);
+        setCloudLastSyncedAt(result.syncedAt);
+        setCloudSyncStatus('synced');
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Cloud sync failed.';
+        setCloudSyncStatus('error');
+        setCloudSyncError(msg);
+        throw err;
+      }
+    },
+    [activeProfileSummary.id, getRepoForSync],
+  );
+
+  const handleDisconnectCloudSync = useCallback(() => {
+    clearStoredCloudSyncCode();
+    setCloudSyncCode('');
+    setCloudSyncStatus('idle');
+    setCloudSyncError(null);
   }, []);
+
+  const handleListCloudSnapshots = useCallback(async () => {
+    const code = cloudSyncCode.trim();
+    if (code.length < 6) {
+      throw new Error('Enable Cloud Sync first to view snapshots.');
+    }
+    return listCloudSnapshots(code, activeProfileSummary.id);
+  }, [cloudSyncCode, activeProfileSummary.id]);
+
+  const handleRestoreCloudSnapshot = useCallback(
+    async (snapshotId: number) => {
+      const code = cloudSyncCode.trim();
+      if (code.length < 6) {
+        throw new Error('Enable Cloud Sync first to restore snapshots.');
+      }
+      const repo = resolvedRepository ?? getRepoForSync(activeProfileSummary);
+      await restoreCloudSnapshot({
+        syncCode: code,
+        profileId: activeProfileSummary.id,
+        snapshotId,
+        repo,
+      });
+      setCloudLastSyncedAt(new Date().toISOString());
+      setCloudSyncStatus('synced');
+      setCloudSyncError(null);
+    },
+    [cloudSyncCode, resolvedRepository, getRepoForSync, activeProfileSummary],
+  );
 
   const handleSyncProfileName = useCallback(
     (profileId: string, name: string) => {
@@ -318,6 +635,16 @@ export function App({ repository, initialTab = 'today', initialDate }: AppProps)
         profiles={profiles}
         activeProfileId={activeProfileSummary.id}
         activeProfileSummary={activeProfileSummary}
+        hasCustomRepository={Boolean(repository)}
+        cloudSyncCode={cloudSyncCode}
+        cloudSyncStatus={cloudSyncStatus}
+        cloudLastSyncedAt={cloudLastSyncedAt}
+        cloudSyncError={cloudSyncError}
+        onRunCloudSync={handleRunCloudSync}
+        onConnectCloudSync={handleConnectCloudSync}
+        onDisconnectCloudSync={handleDisconnectCloudSync}
+        onListCloudSnapshots={handleListCloudSnapshots}
+        onRestoreCloudSnapshot={handleRestoreCloudSnapshot}
         onOpenProfileModal={handleOpenProfileModal}
         onSyncProfileName={handleSyncProfileName}
       />

@@ -1,9 +1,22 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "fitness-tracker",
+  "main": "./worker/index.ts",
   "compatibility_date": "2026-11-26",
+  "observability": {
+    "enabled": true
+  },
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
-  }
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "fitness-tracker-db",
+      "database_id": "bca24134-2fdf-47a3-84af-31c974937ae1"
+    }
+  ]
 }
