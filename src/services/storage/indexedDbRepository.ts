@@ -34,6 +34,24 @@ const DEFAULT_STORE_NAME = 'app_state';
 const DEFAULT_RECORD_KEY = 'root';
 const DEFAULT_LOCAL_STORAGE_KEY = 'fittrack_state_v1';
 
+let persistenceRequested = false;
+
+function requestPersistentBrowserStorage(): void {
+  if (persistenceRequested) return;
+  persistenceRequested = true;
+  try {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.storage &&
+      typeof navigator.storage.persist === 'function'
+    ) {
+      void navigator.storage.persist().catch(() => undefined);
+    }
+  } catch {
+    // Ignore unsupported storage manager environments
+  }
+}
+
 function cloneState<T>(value: T): T {
   if (typeof structuredClone === 'function') {
     return structuredClone(value);
@@ -41,11 +59,65 @@ function cloneState<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+function computeRichnessScore(state: FitnessAppState): number {
+  return (
+    state.meals.length +
+    state.workouts.length * 2 +
+    state.weighIns.length * 2 +
+    (state.weeklyPlan ? 5 : 0) +
+    Object.keys(state.weeklyPlan?.dailyStatusByDate ?? {}).length
+  );
+}
+
+/**
+ * Picks the freshest valid persisted state between IndexedDB and localStorage
+ * so a stale copy in one store NEVER overwrites newer user data in the other.
+ */
+export function selectFresherState(
+  candidates: ReadonlyArray<FitnessAppState | null | undefined>,
+): FitnessAppState | null {
+  const valid = candidates.filter(
+    (s): s is FitnessAppState => Boolean(s && s.initialized === true),
+  );
+  if (valid.length === 0) return null;
+  if (valid.length === 1) return valid[0];
+
+  return valid.reduce((best, candidate) => {
+    const bestRev = best.stateRevision ?? 0;
+    const candRev = candidate.stateRevision ?? 0;
+    if (bestRev !== candRev) {
+      return candRev > bestRev ? candidate : best;
+    }
+
+    const bestTs = best.lastModifiedAt ?? '';
+    const candTs = candidate.lastModifiedAt ?? '';
+    if (bestTs && candTs && bestTs !== candTs) {
+      return candTs > bestTs ? candidate : best;
+    }
+
+    // Legacy fallback when revision/timestamp are missing: prefer the richer state
+    const bestRichness = computeRichnessScore(best);
+    const candRichness = computeRichnessScore(candidate);
+    if (candRichness !== bestRichness) {
+      return candRichness > bestRichness ? candidate : best;
+    }
+
+    return best;
+  });
+}
+
+interface IdbReadOutcome {
+  state: FitnessAppState | null;
+  failed: boolean;
+}
+
 export class IndexedDbRepository implements FitnessStorageAdapter {
   private readonly dbName: string;
   private readonly storeName: string;
   private readonly recordKey: string;
+  private readonly backupRecordKey: string;
   private readonly localStorageKey: string;
+  private readonly backupLocalStorageKey: string;
   private readonly initialStateFactory: () => FitnessAppState;
   private readonly enableSeedMigration: boolean;
   private memoryFallback: FitnessAppState | null = null;
@@ -55,7 +127,9 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
     this.dbName = options.dbName ?? DEFAULT_DB_NAME;
     this.storeName = options.storeName ?? DEFAULT_STORE_NAME;
     this.recordKey = options.recordKey ?? DEFAULT_RECORD_KEY;
+    this.backupRecordKey = `${this.recordKey}_autobackup`;
     this.localStorageKey = options.localStorageKey ?? DEFAULT_LOCAL_STORAGE_KEY;
+    this.backupLocalStorageKey = `${this.localStorageKey}_autobackup`;
     this.initialStateFactory =
       options.initialStateFactory ?? createInitialSeedState;
     this.enableSeedMigration = options.enableSeedMigration ?? true;
@@ -91,39 +165,47 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () =>
           reject(request.error ?? new Error('Failed to open IndexedDB.'));
+        request.onblocked = () =>
+          reject(new Error('IndexedDB open blocked by another tab.'));
       } catch (err) {
         reject(err);
       }
     });
   }
 
-  private async readFromIndexedDb(): Promise<FitnessAppState | null> {
+  private async readFromIndexedDbKey(key: string): Promise<IdbReadOutcome> {
     if (!this.hasIndexedDb()) {
-      return null;
+      return { state: null, failed: false };
     }
     let db: IDBDatabase | null = null;
     try {
       db = await this.openDb();
       const database = db;
-      return await new Promise<FitnessAppState | null>((resolve, reject) => {
-        const tx = database.transaction(this.storeName, 'readonly');
-        const store = tx.objectStore(this.storeName);
-        const req = store.get(this.recordKey);
-        req.onsuccess = () => {
-          const result = req.result as FitnessAppState | undefined;
-          resolve(result && result.initialized ? result : null);
-        };
-        req.onerror = () =>
-          reject(req.error ?? new Error('Failed to read from IndexedDB.'));
-      });
+      const state = await new Promise<FitnessAppState | null>(
+        (resolve, reject) => {
+          const tx = database.transaction(this.storeName, 'readonly');
+          const store = tx.objectStore(this.storeName);
+          const req = store.get(key);
+          req.onsuccess = () => {
+            const result = req.result as FitnessAppState | undefined;
+            resolve(result && result.initialized ? result : null);
+          };
+          req.onerror = () =>
+            reject(req.error ?? new Error('Failed to read from IndexedDB.'));
+        },
+      );
+      return { state, failed: false };
     } catch {
-      return null;
+      return { state: null, failed: true };
     } finally {
       db?.close();
     }
   }
 
-  private async writeToIndexedDb(state: FitnessAppState): Promise<boolean> {
+  private async writeToIndexedDbKey(
+    key: string,
+    state: FitnessAppState,
+  ): Promise<boolean> {
     if (!this.hasIndexedDb()) {
       return false;
     }
@@ -134,7 +216,7 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
       await new Promise<void>((resolve, reject) => {
         const tx = database.transaction(this.storeName, 'readwrite');
         const store = tx.objectStore(this.storeName);
-        const req = store.put(state, this.recordKey);
+        const req = store.put(state, key);
         req.onsuccess = () => resolve();
         req.onerror = () =>
           reject(req.error ?? new Error('Failed to write to IndexedDB.'));
@@ -147,12 +229,12 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
     }
   }
 
-  private readFromLocalStorage(): FitnessAppState | null {
+  private readFromLocalStorageKey(key: string): FitnessAppState | null {
     try {
       if (typeof localStorage === 'undefined') {
         return null;
       }
-      const raw = localStorage.getItem(this.localStorageKey);
+      const raw = localStorage.getItem(key);
       if (!raw) {
         return null;
       }
@@ -166,49 +248,98 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
     }
   }
 
-  private writeToLocalStorage(state: FitnessAppState): boolean {
+  private writeToLocalStorageKey(
+    key: string,
+    state: FitnessAppState,
+  ): boolean {
     try {
       if (typeof localStorage === 'undefined') {
         return false;
       }
-      localStorage.setItem(this.localStorageKey, JSON.stringify(state));
+      localStorage.setItem(key, JSON.stringify(state));
       return true;
     } catch {
       return false;
     }
   }
 
-  private async readPersistedState(): Promise<FitnessAppState | null> {
-    const fromIdb = await this.readFromIndexedDb();
-    if (fromIdb) {
-      this.memoryFallback = cloneState(fromIdb);
-      this.writeToLocalStorage(fromIdb);
-      return cloneState(fromIdb);
+  private async readPersistedState(): Promise<{
+    state: FitnessAppState | null;
+    idbFailed: boolean;
+  }> {
+    const idbPrimary = await this.readFromIndexedDbKey(this.recordKey);
+    const lsPrimary = this.readFromLocalStorageKey(this.localStorageKey);
+
+    let winner = selectFresherState([
+      idbPrimary.state,
+      lsPrimary,
+      this.memoryFallback,
+    ]);
+
+    // If primary stores are empty, check rolling auto-backup snapshots before ever re-seeding
+    if (!winner) {
+      const idbBackup = await this.readFromIndexedDbKey(this.backupRecordKey);
+      const lsBackup = this.readFromLocalStorageKey(this.backupLocalStorageKey);
+      winner = selectFresherState([idbBackup.state, lsBackup]);
     }
 
-    const fromLs = this.readFromLocalStorage();
-    if (fromLs) {
-      this.memoryFallback = cloneState(fromLs);
-      return cloneState(fromLs);
+    if (winner) {
+      const cloned = cloneState(winner);
+      this.memoryFallback = cloned;
+
+      // Heal whichever primary store was behind or missing — never downgrade a fresher store
+      const lsIsStale =
+        !lsPrimary ||
+        selectFresherState([lsPrimary, cloned]) !== lsPrimary;
+      if (lsIsStale) {
+        this.writeToLocalStorageKey(this.localStorageKey, cloned);
+      }
+
+      const idbIsStale =
+        !idbPrimary.failed &&
+        (!idbPrimary.state ||
+          selectFresherState([idbPrimary.state, cloned]) !== idbPrimary.state);
+      if (idbIsStale) {
+        await this.writeToIndexedDbKey(this.recordKey, cloned);
+      }
+
+      return { state: cloneState(cloned), idbFailed: idbPrimary.failed };
     }
 
-    if (this.memoryFallback && this.memoryFallback.initialized) {
-      return cloneState(this.memoryFallback);
-    }
-
-    return null;
+    return { state: null, idbFailed: idbPrimary.failed };
   }
 
-  private async writePersistedState(state: FitnessAppState): Promise<void> {
-    const snapshot = cloneState({ ...state, initialized: true });
+  private async writePersistedState(
+    state: FitnessAppState,
+    options?: { skipAutoBackup?: boolean },
+  ): Promise<FitnessAppState> {
+    const currentRev = Math.max(
+      state.stateRevision ?? 0,
+      this.memoryFallback?.stateRevision ?? 0,
+    );
+    const snapshot = cloneState<FitnessAppState>({
+      ...state,
+      initialized: true,
+      stateRevision: currentRev + 1,
+      lastModifiedAt: new Date().toISOString(),
+    });
     this.memoryFallback = snapshot;
-    this.writeToLocalStorage(snapshot);
-    await this.writeToIndexedDb(snapshot);
+    this.writeToLocalStorageKey(this.localStorageKey, snapshot);
+    await this.writeToIndexedDbKey(this.recordKey, snapshot);
+
+    // Maintain a rolling auto-backup snapshot on user mutations (never overwritten by initial seed)
+    if (!options?.skipAutoBackup) {
+      this.writeToLocalStorageKey(this.backupLocalStorageKey, snapshot);
+      await this.writeToIndexedDbKey(this.backupRecordKey, snapshot);
+    }
+
+    return cloneState(snapshot);
   }
 
   async initializeIfNeeded(): Promise<FitnessAppState> {
+    requestPersistentBrowserStorage();
     return this.enqueue(async () => {
-      const existing = await this.readPersistedState();
+      const { state: existing, idbFailed } = await this.readPersistedState();
       if (existing && existing.initialized) {
         if (
           this.enableSeedMigration &&
@@ -218,14 +349,26 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
             existing,
             createInitialSeedState(),
           );
-          await this.writePersistedState(migrated);
-          return cloneState(migrated);
+          return this.writePersistedState(migrated);
         }
         return existing;
       }
+
+      // If IndexedDB threw a transient read error and no copy was found, do NOT
+      // blindly overwrite IndexedDB with seed data — keep in memory/localStorage only.
       const seed = this.initialStateFactory();
-      await this.writePersistedState(seed);
-      return cloneState(seed);
+      if (idbFailed) {
+        const memorySeed = cloneState<FitnessAppState>({
+          ...seed,
+          initialized: true,
+          stateRevision: 0,
+          lastModifiedAt: new Date().toISOString(),
+        });
+        this.memoryFallback = memorySeed;
+        return cloneState(memorySeed);
+      }
+
+      return this.writePersistedState(seed, { skipAutoBackup: true });
     });
   }
 
@@ -233,10 +376,14 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
     return this.initializeIfNeeded();
   }
 
+  private async readStateForMutation(): Promise<FitnessAppState> {
+    const { state } = await this.readPersistedState();
+    return state ?? this.initialStateFactory();
+  }
+
   async saveProfile(profile: UserProfile): Promise<void> {
     await this.enqueue(async () => {
-      const state =
-        (await this.readPersistedState()) ?? createInitialSeedState();
+      const state = await this.readStateForMutation();
       state.profile = cloneState(profile);
       await this.writePersistedState(state);
     });
@@ -244,8 +391,7 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
 
   async saveTargets(targets: MacroTargets): Promise<void> {
     await this.enqueue(async () => {
-      const state =
-        (await this.readPersistedState()) ?? createInitialSeedState();
+      const state = await this.readStateForMutation();
       state.targets = cloneState(targets);
       await this.writePersistedState(state);
     });
@@ -253,8 +399,7 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
 
   async savePresets(presets: FoodPreset[]): Promise<void> {
     await this.enqueue(async () => {
-      const state =
-        (await this.readPersistedState()) ?? createInitialSeedState();
+      const state = await this.readStateForMutation();
       state.presets = cloneState(presets);
       await this.writePersistedState(state);
     });
@@ -262,8 +407,7 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
 
   async upsertMeal(meal: MealEntry): Promise<void> {
     await this.enqueue(async () => {
-      const state =
-        (await this.readPersistedState()) ?? createInitialSeedState();
+      const state = await this.readStateForMutation();
       const idx = state.meals.findIndex((m) => m.id === meal.id);
       if (idx >= 0) {
         state.meals[idx] = cloneState(meal);
@@ -276,8 +420,7 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
 
   async deleteMeal(mealId: string): Promise<void> {
     await this.enqueue(async () => {
-      const state =
-        (await this.readPersistedState()) ?? createInitialSeedState();
+      const state = await this.readStateForMutation();
       state.meals = state.meals.filter((m) => m.id !== mealId);
       await this.writePersistedState(state);
     });
@@ -285,8 +428,7 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
 
   async upsertWorkout(workout: WorkoutSession): Promise<void> {
     await this.enqueue(async () => {
-      const state =
-        (await this.readPersistedState()) ?? createInitialSeedState();
+      const state = await this.readStateForMutation();
       const idx = state.workouts.findIndex((w) => w.id === workout.id);
       if (idx >= 0) {
         state.workouts[idx] = cloneState(workout);
@@ -299,8 +441,7 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
 
   async upsertWeighIn(weighIn: WeighInEntry): Promise<void> {
     await this.enqueue(async () => {
-      const state =
-        (await this.readPersistedState()) ?? createInitialSeedState();
+      const state = await this.readStateForMutation();
       const idx = state.weighIns.findIndex((w) => w.id === weighIn.id);
       if (idx >= 0) {
         state.weighIns[idx] = cloneState(weighIn);
@@ -313,8 +454,7 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
 
   async deleteWeighIn(weighInId: string): Promise<void> {
     await this.enqueue(async () => {
-      const state =
-        (await this.readPersistedState()) ?? createInitialSeedState();
+      const state = await this.readStateForMutation();
       state.weighIns = state.weighIns.filter((w) => w.id !== weighInId);
       await this.writePersistedState(state);
     });
@@ -322,8 +462,7 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
 
   async saveSettings(settings: AppSettings): Promise<void> {
     await this.enqueue(async () => {
-      const state =
-        (await this.readPersistedState()) ?? this.initialStateFactory();
+      const state = await this.readStateForMutation();
       state.settings = cloneState(settings);
       await this.writePersistedState(state);
     });
@@ -331,8 +470,7 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
 
   async saveWeeklyPlan(plan: WeeklyWorkoutPlan | undefined): Promise<void> {
     await this.enqueue(async () => {
-      const state =
-        (await this.readPersistedState()) ?? this.initialStateFactory();
+      const state = await this.readStateForMutation();
       state.weeklyPlan = plan ? cloneState(plan) : undefined;
       await this.writePersistedState(state);
     });
@@ -382,14 +520,13 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
         : {}),
     };
     return this.enqueue(async () => {
-      await this.writePersistedState(restored);
-      return cloneState(restored);
+      return this.writePersistedState(restored);
     });
   }
 
   async resetToSeed(): Promise<FitnessAppState> {
     return this.enqueue(async () => {
-      const existing = await this.readPersistedState();
+      const { state: existing } = await this.readPersistedState();
       const seed = this.enableSeedMigration
         ? this.initialStateFactory()
         : existing
@@ -409,8 +546,8 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
               ],
             }
           : this.initialStateFactory();
-      await this.writePersistedState(seed);
-      return cloneState(seed);
+      // Preserve existing auto-backup when resetting, overwrite primary with fresh seed
+      return this.writePersistedState(seed, { skipAutoBackup: true });
     });
   }
 }

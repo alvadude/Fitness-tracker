@@ -202,6 +202,8 @@ export interface AppSettings {
 export interface FitnessAppState {
   initialized: boolean;
   seedRevision?: number;
+  stateRevision?: number;
+  lastModifiedAt?: IsoTimestamp;
   profile: UserProfile;
   targets: MacroTargets;
   presets: FoodPreset[];

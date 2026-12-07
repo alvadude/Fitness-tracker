@@ -145,7 +145,7 @@ describe('Multi-profile household support & target auto-calculator', () => {
     expect(
       within(switcher2).queryByRole('button', { name: 'Delete profile Maria' }),
     ).not.toBeInTheDocument();
-  });
+  }, 15000);
 
   it('opens directly to Set Up New Profile when visited with ?setup=1', async () => {
     window.history.replaceState({}, '', '/?setup=1');

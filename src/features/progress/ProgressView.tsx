@@ -61,8 +61,7 @@ export function ProgressView({ now }: ProgressViewProps = {}) {
     updateSettings,
   ]);
 
-  const todayIso = formatIsoDateLocal(now ?? new Date());
-  const progressDate = todayIso > selectedDate ? todayIso : selectedDate;
+  const progressDate = now ? formatIsoDateLocal(now) : selectedDate;
 
   const isSaturday = useMemo(() => {
     try {

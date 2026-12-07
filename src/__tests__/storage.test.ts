@@ -7,6 +7,8 @@ import {
   getStoredGeminiApiKey,
   setStoredGeminiApiKey,
 } from '../services/storage';
+import { selectFresherState } from '../services/storage/indexedDbRepository';
+import { createInitialSeedState } from '../domain/seed';
 
 describe('storage repository', () => {
   it('seeds initial Nov 24–26 data on first launch and stays idempotent', async () => {
@@ -312,5 +314,60 @@ describe('storage repository', () => {
     // Existing state remains completely untouched
     const current = await repo.getState();
     expect(current.meals.some((m) => m.id === 'existing-safe-meal')).toBe(true);
+  });
+
+  it('prefers fresher/richer state over stale seed state and recovers from rolling auto-backup', async () => {
+    const staleSeed = createInitialSeedState();
+    const newerUserState = {
+      ...createInitialSeedState(),
+      stateRevision: 5,
+      lastModifiedAt: '2026-12-07T03:00:00.000Z',
+      meals: [
+        ...staleSeed.meals,
+        {
+          id: 'meal-dec-07',
+          date: '2026-12-07',
+          time: '08:00',
+          name: 'Eggs & Oats',
+          calories: 420,
+          proteinG: 30,
+          carbsG: 45,
+          fatG: 12,
+          source: 'manual' as const,
+          isCaffeinated: false,
+          createdAt: '2026-12-07T00:00:00.000Z',
+        },
+      ],
+    };
+
+    // Even when stale seed is first (e.g. stale IndexedDB) and newer state is second (localStorage),
+    // selectFresherState MUST choose the newer state
+    const winner = selectFresherState([staleSeed, newerUserState]);
+    expect(winner?.meals.some((m) => m.id === 'meal-dec-07')).toBe(true);
+
+    // Rolling auto-backup recovers data if primary localStorage key is cleared
+    const key = 'test_fittrack_autobackup_recovery';
+    const repo1 = new IndexedDbRepository({ localStorageKey: key });
+    await repo1.initializeIfNeeded();
+    await repo1.upsertMeal({
+      id: 'meal-recovered',
+      date: '2026-12-07',
+      time: '12:00',
+      name: 'Chicken Adobo Bowl',
+      calories: 510,
+      proteinG: 42,
+      carbsG: 50,
+      fatG: 14,
+      source: 'manual',
+      isCaffeinated: false,
+      createdAt: '2026-12-07T04:00:00.000Z',
+    });
+
+    // Simulate primary key loss while autobackup remains intact
+    localStorage.removeItem(key);
+
+    const repo2 = new IndexedDbRepository({ localStorageKey: key });
+    const recovered = await repo2.initializeIfNeeded();
+    expect(recovered.meals.some((m) => m.id === 'meal-recovered')).toBe(true);
   });
 });
