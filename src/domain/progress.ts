@@ -8,6 +8,7 @@ import type {
   OverloadSuggestion,
   UserProfile,
   WeeklyReportSummary,
+  WeeklyWorkoutPlan,
   WeighInEntry,
   WorkoutSession,
 } from './types';
@@ -295,4 +296,165 @@ export function computeWeeklyReport(params: {
     overloadSuggestions,
     nextWeekRecommendation,
   };
+}
+
+export function computeMovingAverageWeightSeries(
+  weighIns: readonly WeighInEntry[],
+  windowDays = 7,
+): { date: IsoDate; avgWeightKg: number }[] {
+  if (weighIns.length === 0) return [];
+  const byDate = new Map<IsoDate, WeighInEntry>();
+  const sorted = [...weighIns].sort((a, b) => {
+    const cmp = a.date.localeCompare(b.date);
+    return cmp !== 0 ? cmp : a.createdAt.localeCompare(b.createdAt);
+  });
+  for (const w of sorted) {
+    byDate.set(w.date, w);
+  }
+  const deduped = Array.from(byDate.values());
+  const safeWindow = Math.max(1, Math.round(windowDays));
+
+  return deduped.map((pt) => {
+    const windowStart = addDaysIsoDate(pt.date, -(safeWindow - 1));
+    const inWindow = deduped.filter(
+      (w) => w.date >= windowStart && w.date <= pt.date,
+    );
+    const avg =
+      inWindow.reduce((sum, w) => sum + w.weightKg, 0) /
+      Math.max(1, inWindow.length);
+    return {
+      date: pt.date,
+      avgWeightKg: round2(avg),
+    };
+  });
+}
+
+export interface LiftProgressItem {
+  exerciseId: string;
+  name: string;
+  startWeightKg: number;
+  bestWeightKg: number;
+  deltaKg: number;
+  bestEstOneRmKg: number;
+  sessionsCount: number;
+}
+
+export function computeStrengthProgressionSummary(
+  workouts: readonly WorkoutSession[],
+): LiftProgressItem[] {
+  const byId = new Map<
+    string,
+    {
+      name: string;
+      startWeightKg: number;
+      bestWeightKg: number;
+      bestEstOneRmKg: number;
+      dates: Set<IsoDate>;
+    }
+  >();
+
+  const sorted = [...workouts].sort((a, b) => a.date.localeCompare(b.date));
+  for (const session of sorted) {
+    for (const ex of session.exercises) {
+      let sessionMaxWeight = 0;
+      let sessionMaxOneRm = 0;
+      for (const s of ex.sets) {
+        if (
+          s.completed &&
+          s.weightKg !== null &&
+          s.weightKg > 0 &&
+          s.reps !== null &&
+          s.reps > 0
+        ) {
+          sessionMaxWeight = Math.max(sessionMaxWeight, s.weightKg);
+          const estOneRm = s.weightKg * (1 + s.reps / 30);
+          sessionMaxOneRm = Math.max(sessionMaxOneRm, estOneRm);
+        }
+      }
+      if (sessionMaxWeight <= 0) continue;
+
+      const existing = byId.get(ex.exerciseId);
+      if (!existing) {
+        byId.set(ex.exerciseId, {
+          name: ex.name,
+          startWeightKg: sessionMaxWeight,
+          bestWeightKg: sessionMaxWeight,
+          bestEstOneRmKg: round2(sessionMaxOneRm),
+          dates: new Set([session.date]),
+        });
+      } else {
+        existing.bestWeightKg = Math.max(
+          existing.bestWeightKg,
+          sessionMaxWeight,
+        );
+        existing.bestEstOneRmKg = Math.max(
+          existing.bestEstOneRmKg,
+          round2(sessionMaxOneRm),
+        );
+        existing.dates.add(session.date);
+      }
+    }
+  }
+
+  return Array.from(byId.entries())
+    .map(([exerciseId, info]) => ({
+      exerciseId,
+      name: info.name,
+      startWeightKg: info.startWeightKg,
+      bestWeightKg: info.bestWeightKg,
+      deltaKg: round2(info.bestWeightKg - info.startWeightKg),
+      bestEstOneRmKg: info.bestEstOneRmKg,
+      sessionsCount: info.dates.size,
+    }))
+    .sort((a, b) => b.bestEstOneRmKg - a.bestEstOneRmKg);
+}
+
+export function computeConsistencyStreaks(params: {
+  meals: readonly MealEntry[];
+  workouts: readonly WorkoutSession[];
+  weeklyPlan?: WeeklyWorkoutPlan;
+  endDate: IsoDate;
+}): { mealStreakDays: number; weeklyCompliantDays: number } {
+  const loggedMealDates = new Set(
+    params.meals
+      .filter((m) => m.source !== 'seed' && !m.id.startsWith('seed-'))
+      .map((m) => m.date),
+  );
+
+  let mealStreakDays = 0;
+  let cursor = loggedMealDates.has(params.endDate)
+    ? params.endDate
+    : addDaysIsoDate(params.endDate, -1);
+  for (let i = 0; i < 365; i += 1) {
+    if (!loggedMealDates.has(cursor)) {
+      break;
+    }
+    mealStreakDays += 1;
+    cursor = addDaysIsoDate(cursor, -1);
+  }
+
+  let weeklyCompliantDays = 0;
+  for (let i = 0; i < 7; i += 1) {
+    const d = addDaysIsoDate(params.endDate, -i);
+    const tick = params.weeklyPlan?.dailyStatusByDate[d];
+    const session = params.workouts.find((w) => w.date === d);
+    if (
+      tick === 'completed' ||
+      tick === 'partial' ||
+      session?.completed ||
+      session?.completionStatus === 'partial'
+    ) {
+      weeklyCompliantDays += 1;
+    } else if (params.weeklyPlan && tick === undefined) {
+      const weekday = new Date(`${d}T12:00:00Z`).getUTCDay();
+      const planned = params.weeklyPlan.days.find(
+        (day) => day.dayOfWeek === weekday,
+      );
+      if (planned?.isRestDay) {
+        weeklyCompliantDays += 1;
+      }
+    }
+  }
+
+  return { mealStreakDays, weeklyCompliantDays };
 }

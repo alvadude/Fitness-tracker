@@ -3,18 +3,24 @@ import { AdherenceBarChart } from '../../components/AdherenceBarChart';
 import { WeightTrendChart } from '../../components/WeightTrendChart';
 import { WorkoutComplianceCalendar } from '../../components/WorkoutComplianceCalendar';
 import {
+  computeConsistencyStreaks,
   computeDailyAdherenceSeries,
+  computeStrengthProgressionSummary,
   computeWeeklyReport,
   expectedTrajectoryWeight,
 } from '../../domain/progress';
 import { formatIsoDateLocal, getDayTypeForDate } from '../../domain/training';
-import type { WeighInEntry } from '../../domain/types';
+import type { FitnessAppState, WeighInEntry } from '../../domain/types';
 import {
   downloadCombinedRemindersIcs,
   downloadDailyCheckInIcs,
   downloadSaturdayWeighInIcs,
   evaluateForegroundReminders,
 } from '../../services/notifications/reminderService';
+import {
+  getLocalStorageKeyForProfile,
+  loadProfiles,
+} from '../../services/storage';
 import { useFitness } from '../../state/FitnessContext';
 import { WeeklyReportCard } from './WeeklyReportCard';
 import { WeighInModal } from './WeighInModal';
@@ -117,6 +123,52 @@ export function ProgressView({ now }: ProgressViewProps = {}) {
       }),
     [state.weighIns],
   );
+
+  const streaks = useMemo(
+    () =>
+      computeConsistencyStreaks({
+        meals: state.meals,
+        workouts: state.workouts,
+        weeklyPlan: state.weeklyPlan,
+        endDate: progressDate,
+      }),
+    [state.meals, state.workouts, state.weeklyPlan, progressDate],
+  );
+
+  const strengthSummary = useMemo(
+    () => computeStrengthProgressionSummary(state.workouts).slice(0, 5),
+    [state.workouts],
+  );
+
+  const householdStreaks = useMemo(() => {
+    const profiles = loadProfiles();
+    if (profiles.length <= 1 || typeof localStorage === 'undefined') {
+      return [];
+    }
+    return profiles
+      .map((p) => {
+        try {
+          const raw = localStorage.getItem(getLocalStorageKeyForProfile(p.id));
+          if (!raw) return null;
+          const parsed = JSON.parse(raw) as FitnessAppState;
+          if (!parsed?.initialized) return null;
+          const s = computeConsistencyStreaks({
+            meals: parsed.meals ?? [],
+            workouts: parsed.workouts ?? [],
+            weeklyPlan: parsed.weeklyPlan,
+            endDate: progressDate,
+          });
+          return {
+            id: p.id,
+            name: parsed.profile?.name?.trim() || p.name,
+            ...s,
+          };
+        } catch {
+          return null;
+        }
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+  }, [progressDate]);
 
   const openAddModal = () => {
     setEditingEntry(null);
@@ -268,6 +320,76 @@ export function ProgressView({ now }: ProgressViewProps = {}) {
         activeDate={progressDate}
       />
 
+      {/* Consistency Streaks & Strength Progress */}
+      <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+        <h2 className="text-sm font-semibold text-slate-100">
+          Streaks &amp; Strength Progress
+        </h2>
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="rounded-xl bg-slate-800/70 p-3">
+            <div className="text-xs text-slate-400">Meal Logging Streak</div>
+            <div className="mt-0.5 text-sm font-semibold tabular-nums text-emerald-400">
+              {streaks.mealStreakDays}{' '}
+              {streaks.mealStreakDays === 1 ? 'day' : 'days'}
+            </div>
+          </div>
+          <div className="rounded-xl bg-slate-800/70 p-3">
+            <div className="text-xs text-slate-400">7-Day Plan Compliance</div>
+            <div className="mt-0.5 text-sm font-semibold tabular-nums text-cyan-400">
+              {streaks.weeklyCompliantDays}/7 days
+            </div>
+          </div>
+        </div>
+
+        {householdStreaks.length > 1 && (
+          <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <div className="text-xs font-semibold text-slate-200">
+              Household Consistency
+            </div>
+            <div className="space-y-1 text-xs">
+              {householdStreaks.map((member) => (
+                <div
+                  key={member.id}
+                  className="flex items-center justify-between text-slate-300"
+                >
+                  <span className="font-medium text-slate-100">
+                    {member.name}
+                  </span>
+                  <span className="tabular-nums text-slate-400">
+                    {member.mealStreakDays}d streak ·{' '}
+                    {member.weeklyCompliantDays}/7 workouts
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {strengthSummary.length > 0 && (
+          <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <div className="text-xs font-semibold text-slate-200">
+              Top Strength Lifts (Est. 1RM)
+            </div>
+            <ul className="space-y-1.5 text-xs">
+              {strengthSummary.map((lift) => (
+                <li
+                  key={lift.exerciseId}
+                  className="flex flex-wrap items-center justify-between gap-2 text-slate-300"
+                >
+                  <span className="font-medium text-slate-100">
+                    {lift.name}
+                  </span>
+                  <span className="tabular-nums text-emerald-400">
+                    {lift.startWeightKg} → {lift.bestWeightKg} kg · Est 1RM{' '}
+                    {lift.bestEstOneRmKg} kg
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+
       {/* 7-Day Adherence Bar Chart */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -339,6 +461,16 @@ export function ProgressView({ now }: ProgressViewProps = {}) {
                       {entry.isFasted && (
                         <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
                           Fasted
+                        </span>
+                      )}
+                      {typeof entry.waistCm === 'number' && (
+                        <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 text-[11px] font-medium text-cyan-300">
+                          Waist {entry.waistCm} cm
+                        </span>
+                      )}
+                      {typeof entry.hipsCm === 'number' && (
+                        <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+                          Hips {entry.hipsCm} cm
                         </span>
                       )}
                     </div>

@@ -307,6 +307,17 @@ function buildMealPrompt(contextText?: string): string {
   return trimmed ? `${base} Additional user context: ${trimmed}` : base;
 }
 
+function buildTextMealPrompt(textDescription: string): string {
+  return `Estimate every food or drink item in this meal description with realistic portion sizes and macros (calories, proteinG, carbsG, fatG) as valid JSON: ${textDescription.trim()}`;
+}
+
+function buildNutritionLabelPrompt(contextText?: string): string {
+  const base =
+    'Read the Nutrition Facts label in this photo. Set mealName to the product name (or "Packaged Food"), and return 1 item in items with portion set to the exact serving size from the label and calories, proteinG, carbsG, fatG per serving as valid JSON.';
+  const trimmed = contextText?.trim();
+  return trimmed ? `${base} Additional user context: ${trimmed}` : base;
+}
+
 async function handleAnalyzeMeal(
   request: Request,
   env: WorkerEnv,
@@ -328,25 +339,60 @@ async function handleAnalyzeMeal(
   }
 
   const record = parsedBody.data;
-  const imageBase64 =
-    typeof record.imageBase64 === 'string' ? record.imageBase64.trim() : '';
-  if (!imageBase64) {
-    return jsonResponse({ error: 'imageBase64 is required.' }, 400);
-  }
-  if (imageBase64.length > MAX_BASE64_LENGTH) {
-    return jsonResponse(
-      { error: 'Image payload exceeds maximum allowed size.' },
-      413,
-    );
-  }
-
-  const rawMime =
-    typeof record.mimeType === 'string' && record.mimeType.trim()
-      ? record.mimeType.trim().toLowerCase()
-      : 'image/jpeg';
-  const mimeType = ALLOWED_MIME_TYPES.has(rawMime) ? rawMime : 'image/jpeg';
+  const mode =
+    record.mode === 'text' || record.mode === 'label' ? record.mode : 'photo';
   const contextText =
     typeof record.contextText === 'string' ? record.contextText : undefined;
+  const textDescription =
+    typeof record.textDescription === 'string'
+      ? record.textDescription.trim()
+      : '';
+  const imageBase64 =
+    typeof record.imageBase64 === 'string' ? record.imageBase64.trim() : '';
+
+  let parts: unknown[];
+  if (mode === 'text') {
+    if (!textDescription) {
+      return jsonResponse({ error: 'textDescription is required.' }, 400);
+    }
+    if (textDescription.length > 4000) {
+      return jsonResponse(
+        { error: 'textDescription exceeds maximum allowed length.' },
+        413,
+      );
+    }
+    parts = [{ text: buildTextMealPrompt(textDescription) }];
+  } else {
+    if (!imageBase64) {
+      return jsonResponse({ error: 'imageBase64 is required.' }, 400);
+    }
+    if (imageBase64.length > MAX_BASE64_LENGTH) {
+      return jsonResponse(
+        { error: 'Image payload exceeds maximum allowed size.' },
+        413,
+      );
+    }
+    const rawMime =
+      typeof record.mimeType === 'string' && record.mimeType.trim()
+        ? record.mimeType.trim().toLowerCase()
+        : 'image/jpeg';
+    const mimeType = ALLOWED_MIME_TYPES.has(rawMime) ? rawMime : 'image/jpeg';
+    parts = [
+      {
+        text:
+          mode === 'label'
+            ? buildNutritionLabelPrompt(contextText)
+            : buildMealPrompt(contextText),
+      },
+      {
+        inlineData: {
+          mimeType,
+          data: imageBase64,
+        },
+      },
+    ];
+  }
+
   const preferred =
     typeof record.modelPreference === 'string' ? record.modelPreference : 'auto';
   const modelOrder =
@@ -367,19 +413,7 @@ async function handleAnalyzeMeal(
           'x-goog-api-key': apiKey,
         },
         body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: buildMealPrompt(contextText) },
-                {
-                  inlineData: {
-                    mimeType,
-                    data: imageBase64,
-                  },
-                },
-              ],
-            },
-          ],
+          contents: [{ parts }],
           generationConfig: {
             temperature: 0.2,
             responseMimeType: 'application/json',
@@ -450,7 +484,7 @@ async function handleAnalyzeMeal(
 
     if (!Array.isArray(parsed.items) || parsed.items.length === 0) {
       return jsonResponse(
-        { error: 'No food items detected in photo.', code: 'EMPTY_RESULT' },
+        { error: 'No food items detected.', code: 'EMPTY_RESULT' },
         502,
       );
     }
@@ -466,6 +500,132 @@ async function handleAnalyzeMeal(
       },
       200,
     );
+  } catch {
+    return jsonResponse(
+      { error: 'Malformed JSON from Gemini API.', code: 'MALFORMED_RESPONSE' },
+      502,
+    );
+  }
+}
+
+async function handleGenerateWeeklyPlan(
+  request: Request,
+  env: WorkerEnv,
+): Promise<Response> {
+  const apiKey = env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return jsonResponse(
+      {
+        error: 'Server GEMINI_API_KEY is not configured.',
+        code: 'MISSING_SERVER_KEY',
+      },
+      500,
+    );
+  }
+
+  const parsedBody = await parseJsonObject(request);
+  if (!parsedBody.ok) {
+    return parsedBody.response;
+  }
+
+  const prompt =
+    typeof parsedBody.data.prompt === 'string'
+      ? parsedBody.data.prompt.trim()
+      : '';
+  const responseSchema = parsedBody.data.responseSchema;
+  if (!prompt || !isRecord(responseSchema)) {
+    return jsonResponse(
+      { error: 'prompt and responseSchema are required.' },
+      400,
+    );
+  }
+
+  const preferred =
+    typeof parsedBody.data.modelPreference === 'string'
+      ? parsedBody.data.modelPreference
+      : 'auto';
+  const modelOrder =
+    preferred &&
+    preferred !== 'auto' &&
+    (GEMINI_FALLBACK_MODELS as readonly string[]).includes(preferred)
+      ? [preferred, ...GEMINI_FALLBACK_MODELS.filter((m) => m !== preferred)]
+      : [...GEMINI_FALLBACK_MODELS];
+
+  let geminiRes: Response | null = null;
+  let modelUsed = modelOrder[0] ?? 'gemini-3.8-flash';
+  try {
+    for (const model of modelOrder) {
+      modelUsed = model;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.4,
+            responseMimeType: 'application/json',
+            responseSchema,
+            thinkingConfig: { thinkingLevel: 'LOW' },
+          },
+        }),
+      });
+      geminiRes = res;
+      if (res.ok) break;
+      if (
+        res.status !== 404 &&
+        res.status !== 429 &&
+        res.status !== 500 &&
+        res.status !== 502 &&
+        res.status !== 503 &&
+        res.status !== 504
+      ) {
+        break;
+      }
+    }
+  } catch {
+    return jsonResponse(
+      { error: 'Failed to connect to Gemini API.', code: 'NETWORK_ERROR' },
+      502,
+    );
+  }
+
+  if (!geminiRes || !geminiRes.ok) {
+    const rawStatus = geminiRes?.status ?? 502;
+    const status =
+      rawStatus === 401 || rawStatus === 403 || rawStatus === 429
+        ? rawStatus
+        : 502;
+    return jsonResponse(
+      {
+        error: `Gemini API returned status ${rawStatus}.`,
+        code: status === 429 ? 'RATE_LIMITED' : 'UPSTREAM_ERROR',
+      },
+      status,
+    );
+  }
+
+  try {
+    const data = (await geminiRes.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+      }>;
+    };
+    const text =
+      data.candidates?.[0]?.content?.parts
+        ?.filter((p) => p.thought !== true)
+        .map((p) => (typeof p.text === 'string' ? p.text : ''))
+        .join('')
+        .trim() ?? '';
+    const cleaned = text
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const plan = JSON.parse(cleaned) as unknown;
+    return jsonResponse({ ok: true, modelUsed, plan }, 200);
   } catch {
     return jsonResponse(
       { error: 'Malformed JSON from Gemini API.', code: 'MALFORMED_RESPONSE' },
@@ -980,11 +1140,22 @@ export const workerHandler = {
       }
 
       if (pathname === '/api/health' && request.method === 'GET') {
-        return jsonResponse({ ok: true, d1Bound: Boolean(env.DB) });
+        return jsonResponse({
+          ok: true,
+          d1Bound: Boolean(env.DB),
+          serverGeminiConfigured: Boolean(env.GEMINI_API_KEY?.trim()),
+        });
       }
 
       if (pathname === '/api/analyze-meal' && request.method === 'POST') {
         return handleAnalyzeMeal(request, env);
+      }
+
+      if (
+        pathname === '/api/generate-weekly-plan' &&
+        request.method === 'POST'
+      ) {
+        return handleGenerateWeeklyPlan(request, env);
       }
 
       if (!env.DB) {

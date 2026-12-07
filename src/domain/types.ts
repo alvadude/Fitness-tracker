@@ -55,7 +55,7 @@ export interface FoodPreset {
   category: FoodPresetCategory;
 }
 
-export type MealSource = 'preset' | 'manual' | 'ai_photo' | 'seed';
+export type MealSource = 'preset' | 'manual' | 'ai_photo' | 'ai_text' | 'seed';
 
 export interface MealItemBreakdown {
   name: string;
@@ -179,8 +179,15 @@ export interface WeighInEntry {
   date: IsoDate;
   weightKg: number;
   isFasted: boolean;
+  waistCm?: number;
+  hipsCm?: number;
   notes?: string;
   createdAt: IsoTimestamp;
+}
+
+export interface DailyMetrics {
+  waterMl: number;
+  steps: number;
 }
 
 export type GeminiModelPreference =
@@ -213,6 +220,7 @@ export interface FitnessAppState {
   weighIns: WeighInEntry[];
   settings: AppSettings;
   weeklyPlan?: WeeklyWorkoutPlan;
+  dailyMetrics?: Record<IsoDate, DailyMetrics>;
 }
 
 export interface FitnessBackupPayload {
@@ -227,6 +235,7 @@ export interface FitnessBackupPayload {
   weighIns: WeighInEntry[];
   settings: AppSettings;
   weeklyPlan?: WeeklyWorkoutPlan;
+  dailyMetrics?: Record<IsoDate, DailyMetrics>;
 }
 
 export type EveningAdviceType =
@@ -250,6 +259,7 @@ export interface EveningAdviceInput {
   cardioBurnToday: number;
   currentHour: number;
   currentWeightKg: number;
+  caffeineCutoffHour?: number;
 }
 
 export interface EveningAdviceResult {

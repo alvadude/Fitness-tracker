@@ -125,14 +125,23 @@ export function shouldWarnCaffeine(
   return hour >= cutoffHour || hour < 4;
 }
 
+function formatCutoffLabel(cutoffHour: number): string {
+  if (cutoffHour === 18) return '6:00 PM';
+  const suffix = cutoffHour >= 12 ? 'PM' : 'AM';
+  const hour12 = cutoffHour % 12 === 0 ? 12 : cutoffHour % 12;
+  return `${hour12}:00 ${suffix}`;
+}
+
 export function generateEveningAdvice(
   input: EveningAdviceInput,
 ): EveningAdviceResult {
   const effectiveRemainingKcal =
     input.remainingKcal + Math.max(0, input.cardioBurnToday);
-  const isEveningOrNight = input.currentHour >= 18 || input.currentHour < 4;
+  const cutoffHour = input.caffeineCutoffHour ?? 18;
+  const isEveningOrNight =
+    input.currentHour >= cutoffHour || input.currentHour < 4;
   const sleepSuffix = isEveningOrNight
-    ? ' Choose caffeine-free after 6:00 PM to protect sleep.'
+    ? ` Choose caffeine-free after ${formatCutoffLabel(cutoffHour)} to protect sleep.`
     : '';
 
   // 1. Over calorie budget or high-fat meal offset

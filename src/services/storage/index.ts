@@ -17,6 +17,7 @@ export {
   createRepositoryForProfile,
   deleteProfileFromRegistry,
   getActiveProfileId,
+  getLocalStorageKeyForProfile,
   loadProfiles,
   renameProfileInRegistry,
   saveProfiles,

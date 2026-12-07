@@ -83,6 +83,8 @@ export function QuickAddSheet({
   const [newPresetCarbs, setNewPresetCarbs] = useState('');
   const [newPresetFat, setNewPresetFat] = useState('');
   const [newPresetServing, setNewPresetServing] = useState('1 serving');
+  const [comboName, setComboName] = useState('');
+  const [showComboForm, setShowComboForm] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -96,6 +98,8 @@ export function QuickAddSheet({
     setNewPresetCarbs('');
     setNewPresetFat('');
     setNewPresetServing('1 serving');
+    setComboName('');
+    setShowComboForm(false);
 
     if (initialMode === 'edit' && editingMeal) {
       setActiveMode('manual');
@@ -629,7 +633,74 @@ export function QuickAddSheet({
                 );
               })}
 
-            <div className={showNewPresetForm ? '' : 'border-t border-slate-800 pt-2.5'}>
+            <div className={showNewPresetForm ? '' : 'space-y-2 border-t border-slate-800 pt-2.5'}>
+              {state.meals.filter((m) => m.date === selectedDate).length >= 2 &&
+                !showNewPresetForm && (
+                  <div className="space-y-2">
+                    {!showComboForm ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setComboName(`Day Combo (${selectedDate})`);
+                          setShowComboForm(true);
+                        }}
+                        className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Save Today as Combo Preset</span>
+                      </button>
+                    ) : (
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          aria-label="Combo preset name"
+                          value={comboName}
+                          onChange={(e) => setComboName(e.target.value)}
+                          className="min-h-[40px] min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 text-xs text-slate-100"
+                        />
+                        <button
+                          type="button"
+                          disabled={isSaving || !comboName.trim()}
+                          onClick={async () => {
+                            const dayMeals = state.meals.filter(
+                              (m) => m.date === selectedDate,
+                            );
+                            const totals = dayMeals.reduce(
+                              (acc, m) => ({
+                                calories: acc.calories + m.calories,
+                                proteinG: acc.proteinG + m.proteinG,
+                                carbsG: acc.carbsG + m.carbsG,
+                                fatG: acc.fatG + m.fatG,
+                              }),
+                              { calories: 0, proteinG: 0, carbsG: 0, fatG: 0 },
+                            );
+                            setIsSaving(true);
+                            try {
+                              await addPreset({
+                                name: comboName.trim(),
+                                servingLabel: `${dayMeals.length} items combo`,
+                                calories: Math.round(totals.calories),
+                                proteinG: Math.round(totals.proteinG * 10) / 10,
+                                carbsG: Math.round(totals.carbsG * 10) / 10,
+                                fatG: Math.round(totals.fatG * 10) / 10,
+                                isCaffeinated: dayMeals.some(
+                                  (m) => m.isCaffeinated,
+                                ),
+                                category: 'custom',
+                              });
+                              setShowComboForm(false);
+                            } finally {
+                              setIsSaving(false);
+                            }
+                          }}
+                          className="min-h-[40px] rounded-xl bg-cyan-500 px-3 text-xs font-bold text-slate-950"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               {!showNewPresetForm ? (
                 <button
                   type="button"

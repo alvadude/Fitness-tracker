@@ -1,6 +1,7 @@
 import type {
   AppSettings,
   CardioLog,
+  DailyMetrics,
   ExerciseLog,
   ExerciseSetLog,
   FitnessAppState,
@@ -31,6 +32,7 @@ export interface FitnessStorageAdapter {
   deleteWeighIn(weighInId: string): Promise<void>;
   saveSettings(settings: AppSettings): Promise<void>;
   saveWeeklyPlan?(plan: WeeklyWorkoutPlan | undefined): Promise<void>;
+  saveDailyMetrics?(dailyMetrics: Record<string, DailyMetrics>): Promise<void>;
   saveSyncedState?(
     state: FitnessAppState,
     targetRevision: number,
@@ -292,6 +294,7 @@ export function validateBackupPayload(raw: unknown): FitnessBackupPayload {
         item.source === 'preset' ||
         item.source === 'manual' ||
         item.source === 'ai_photo' ||
+        item.source === 'ai_text' ||
         item.source === 'seed'
           ? item.source
           : 'manual',
@@ -538,6 +541,16 @@ export function validateBackupPayload(raw: unknown): FitnessBackupPayload {
         `weighIns[${idx}].weightKg`,
       ),
       isFasted: Boolean(item.isFasted),
+      ...(typeof item.waistCm === 'number' &&
+      Number.isFinite(item.waistCm) &&
+      item.waistCm > 0
+        ? { waistCm: item.waistCm }
+        : {}),
+      ...(typeof item.hipsCm === 'number' &&
+      Number.isFinite(item.hipsCm) &&
+      item.hipsCm > 0
+        ? { hipsCm: item.hipsCm }
+        : {}),
       notes: typeof item.notes === 'string' ? item.notes : undefined,
       createdAt:
         typeof item.createdAt === 'string'
@@ -664,6 +677,33 @@ export function validateBackupPayload(raw: unknown): FitnessBackupPayload {
     }
   }
 
+  let dailyMetrics: Record<string, DailyMetrics> | undefined;
+  if (isRecord(raw.dailyMetrics)) {
+    const validatedMetrics: Record<string, DailyMetrics> = {};
+    for (const [dateKey, val] of Object.entries(raw.dailyMetrics)) {
+      if (isValidIsoDate(dateKey) && isRecord(val)) {
+        const waterMl =
+          typeof val.waterMl === 'number' &&
+          Number.isFinite(val.waterMl) &&
+          val.waterMl >= 0
+            ? Math.round(val.waterMl)
+            : 0;
+        const steps =
+          typeof val.steps === 'number' &&
+          Number.isFinite(val.steps) &&
+          val.steps >= 0
+            ? Math.round(val.steps)
+            : 0;
+        if (waterMl > 0 || steps > 0) {
+          validatedMetrics[dateKey] = { waterMl, steps };
+        }
+      }
+    }
+    if (Object.keys(validatedMetrics).length > 0) {
+      dailyMetrics = validatedMetrics;
+    }
+  }
+
   return {
     schemaVersion: 1,
     exportedAt,
@@ -676,5 +716,6 @@ export function validateBackupPayload(raw: unknown): FitnessBackupPayload {
     weighIns,
     settings,
     ...(weeklyPlan ? { weeklyPlan } : {}),
+    ...(dailyMetrics ? { dailyMetrics } : {}),
   };
 }

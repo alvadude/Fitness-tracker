@@ -31,6 +31,7 @@ export interface GenerateWeeklyPlanInput {
   workouts?: readonly WorkoutSession[];
   referenceDate?: IsoDate;
   modelPreference?: GeminiModelPreference;
+  endpointMode?: 'direct' | 'proxy';
   apiKey?: string;
   signal?: AbortSignal;
 }
@@ -677,51 +678,80 @@ export function parseWeeklyWorkoutPlanPayload(
 export async function generateWeeklyWorkoutPlan(
   input: GenerateWeeklyPlanInput,
 ): Promise<WeeklyWorkoutPlan> {
-  const apiKey = resolveGeminiApiKey(input.apiKey);
-  if (!apiKey) {
-    throw new MealEstimatorError(
-      'MISSING_API_KEY',
-      'No Gemini API key is configured.',
-      {
-        actionableHint:
-          'Add your Gemini API key below or in the Settings tab, or use Instant Smart Plan (Offline).',
-      },
-    );
-  }
-
+  const mode = input.endpointMode ?? 'direct';
   const prompt = buildWeeklyWorkoutPrompt(input);
   let response: Response;
-  let modelUsed: string;
-  try {
-    const result = await fetchGeminiWithFallback({
-      apiKey,
-      modelPreference: input.modelPreference,
-      contents: [
+  let modelUsed = 'gemini-3.8-flash';
+
+  if (mode === 'proxy') {
+    try {
+      response = await fetch('/api/generate-weekly-plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt,
+          responseSchema: GEMINI_WORKOUT_PLAN_SCHEMA,
+          modelPreference: input.modelPreference,
+        }),
+        signal: input.signal,
+      });
+    } catch (err: unknown) {
+      if (isAbortError(err)) {
+        throw err;
+      }
+      throw new MealEstimatorError(
+        'NETWORK_ERROR',
+        'Unable to reach the workout planner proxy.',
         {
-          parts: [{ text: prompt }],
+          actionableHint:
+            'Check your internet connection and retry, or tap Instant Smart Plan (Offline).',
         },
-      ],
-      generationConfig: {
-        temperature: 0.4,
-        responseMimeType: 'application/json',
-        responseSchema: GEMINI_WORKOUT_PLAN_SCHEMA,
-      },
-      signal: input.signal,
-    });
-    response = result.response;
-    modelUsed = result.modelUsed;
-  } catch (err: unknown) {
-    if (isAbortError(err)) {
-      throw err;
+      );
     }
-    throw new MealEstimatorError(
-      'NETWORK_ERROR',
-      'Unable to reach Gemini to generate your workout plan.',
-      {
-        actionableHint:
-          'Check your internet connection and retry, or tap Instant Smart Plan (Offline).',
-      },
-    );
+  } else {
+    const apiKey = resolveGeminiApiKey(input.apiKey);
+    if (!apiKey) {
+      throw new MealEstimatorError(
+        'MISSING_API_KEY',
+        'No Gemini API key is configured.',
+        {
+          actionableHint:
+            'Add your Gemini API key below or in the Settings tab, or use Instant Smart Plan (Offline).',
+        },
+      );
+    }
+
+    try {
+      const result = await fetchGeminiWithFallback({
+        apiKey,
+        modelPreference: input.modelPreference,
+        contents: [
+          {
+            parts: [{ text: prompt }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.4,
+          responseMimeType: 'application/json',
+          responseSchema: GEMINI_WORKOUT_PLAN_SCHEMA,
+        },
+        signal: input.signal,
+      });
+      response = result.response;
+      modelUsed = result.modelUsed;
+    } catch (err: unknown) {
+      if (isAbortError(err)) {
+        throw err;
+      }
+      throw new MealEstimatorError(
+        'NETWORK_ERROR',
+        'Unable to reach Gemini to generate your workout plan.',
+        {
+          actionableHint:
+            'Check your internet connection and retry, or tap Instant Smart Plan (Offline).',
+        },
+      );
+    }
   }
 
   if (!response.ok) {
@@ -769,14 +799,22 @@ export async function generateWeeklyWorkoutPlan(
     );
   }
 
-  const jsonPayload = (await response.json()) as unknown;
-  const parsed = parseWeeklyWorkoutPlanPayload(jsonPayload, {
+  const jsonPayload = (await response.json()) as Record<string, unknown>;
+  const resolvedModelUsed =
+    typeof jsonPayload?.modelUsed === 'string'
+      ? jsonPayload.modelUsed
+      : modelUsed;
+  const planPayload =
+    jsonPayload && typeof jsonPayload === 'object' && 'plan' in jsonPayload
+      ? jsonPayload.plan
+      : jsonPayload;
+  const parsed = parseWeeklyWorkoutPlanPayload(planPayload, {
     equipmentUsed: input.availableEquipment,
     customNotes: input.preferences,
   });
   return {
     ...parsed,
-    modelUsed,
+    modelUsed: resolvedModelUsed,
   };
 }
 

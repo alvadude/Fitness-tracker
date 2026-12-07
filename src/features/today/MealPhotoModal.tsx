@@ -4,6 +4,7 @@ import {
   Camera,
   ImagePlus,
   Loader2,
+  Mic,
   Plus,
   Sparkles,
   Trash2,
@@ -24,6 +25,8 @@ import {
 } from '../../services/ai/imageResize';
 import {
   estimateMealFromImage,
+  estimateMealFromText,
+  estimateNutritionLabelFromImage,
   isAbortError,
   MealEstimatorError,
   PORTION_MULTIPLIERS,
@@ -32,10 +35,13 @@ import {
 } from '../../services/ai/mealEstimator';
 import { useFitness } from '../../state/FitnessContext';
 
+export type AiMealInputTab = 'photo' | 'text' | 'label';
+
 export interface MealPhotoModalProps {
   isOpen: boolean;
   onClose: () => void;
   defaultTime?: string;
+  initialTab?: AiMealInputTab;
   onOpenSettings?: () => void;
 }
 
@@ -48,6 +54,7 @@ export function MealPhotoModal({
   isOpen,
   onClose,
   defaultTime,
+  initialTab = 'photo',
   onOpenSettings,
 }: MealPhotoModalProps) {
   const {
@@ -57,12 +64,19 @@ export function MealPhotoModal({
     saveGeminiApiKey,
     updateSettings,
     addMeal,
+    addPreset,
   } = useFitness();
 
   const abortRef = useRef<AbortController | null>(null);
   const fileSeqRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [activeTab, setActiveTab] = useState<AiMealInputTab>(initialTab);
+  const [textDescription, setTextDescription] = useState('');
+  const [isListening, setIsListening] = useState(false);
+  const [presetSavedNotice, setPresetSavedNotice] = useState<string | null>(
+    null,
+  );
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [resizedImage, setResizedImage] = useState<ResizedImageResult | null>(
     null,
@@ -100,6 +114,10 @@ export function MealPhotoModal({
     }
 
     fileSeqRef.current += 1;
+    setActiveTab(initialTab);
+    setTextDescription('');
+    setIsListening(false);
+    setPresetSavedNotice(null);
     setSelectedFile(null);
     setResizedImage(null);
     setContextText('');
@@ -121,7 +139,7 @@ export function MealPhotoModal({
       abortRef.current = null;
       fileSeqRef.current += 1;
     };
-  }, [isOpen, defaultTime]);
+  }, [isOpen, defaultTime, initialTab]);
 
   const effectiveItems = useMemo(() => {
     if (!Number.isFinite(multiplier) || multiplier <= 0) {
@@ -184,6 +202,68 @@ export function MealPhotoModal({
   }
 
   async function runAnalysis(explicitApiKey?: string) {
+    if (activeTab === 'text') {
+      if (!textDescription.trim()) {
+        setErrorInfo({
+          message: 'Please describe your meal first.',
+          actionableHint:
+            'Type or dictate what you ate before estimating macros.',
+        });
+        return;
+      }
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setErrorInfo(null);
+      setPresetSavedNotice(null);
+      try {
+        setStatusPhase('analyzing');
+        const result = await estimateMealFromText({
+          description: textDescription,
+          apiKey: explicitApiKey ?? (geminiApiKey || undefined),
+          endpointMode: state.settings.geminiApiEndpointMode,
+          modelPreference: state.settings.geminiModelPreference,
+          signal: controller.signal,
+        });
+        if (abortRef.current !== controller || controller.signal.aborted) {
+          return;
+        }
+        setMealName(result.mealName);
+        setAiNotes(result.notes ?? '');
+        setBaseItems(result.items);
+        setMultiplier(1);
+        setCustomMultiplierText('1');
+        setHasEstimate(true);
+      } catch (err: unknown) {
+        if (
+          isAbortError(err) ||
+          abortRef.current !== controller ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
+        if (err instanceof MealEstimatorError) {
+          setErrorInfo({
+            code: err.code,
+            message: err.message,
+            actionableHint: err.actionableHint,
+          });
+        } else {
+          setErrorInfo({
+            message:
+              err instanceof Error ? err.message : 'Text estimation failed.',
+            actionableHint: 'Check your connection or API key and try again.',
+          });
+        }
+      } finally {
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          setStatusPhase('idle');
+        }
+      }
+      return;
+    }
+
     if (!selectedFile && !resizedImage) {
       setErrorInfo({
         message: 'Please choose or take a meal photo first.',
@@ -218,7 +298,11 @@ export function MealPhotoModal({
       }
 
       setStatusPhase('analyzing');
-      const result = await estimateMealFromImage({
+      const estimator =
+        activeTab === 'label'
+          ? estimateNutritionLabelFromImage
+          : estimateMealFromImage;
+      const result = await estimator({
         imageBase64: prepared.base64,
         mimeType: prepared.mimeType,
         contextText: contextText.trim() || undefined,
@@ -374,7 +458,7 @@ export function MealPhotoModal({
         proteinG: finalTotals.proteinG,
         carbsG: finalTotals.carbsG,
         fatG: finalTotals.fatG,
-        source: 'ai_photo',
+        source: activeTab === 'text' ? 'ai_text' : 'ai_photo',
         isCaffeinated,
         caffeineVariant: isCaffeinated ? 'caffeinated' : undefined,
         notes: aiNotes.trim() || undefined,
@@ -389,6 +473,81 @@ export function MealPhotoModal({
       setIsSaving(false);
     }
   }
+
+  async function handleSaveAsPreset() {
+    const trimmedMealName = mealName.trim() || 'Saved Preset';
+    const sanitizedItems = effectiveItems.filter(
+      (item) => item.name.trim().length > 0,
+    );
+    if (sanitizedItems.length === 0) return;
+    const finalTotals = sumMealItemMacros(sanitizedItems);
+    setIsSaving(true);
+    setErrorInfo(null);
+    try {
+      await addPreset({
+        name: trimmedMealName,
+        servingLabel: sanitizedItems[0]?.portion?.trim() || '1 serving',
+        calories: finalTotals.calories,
+        proteinG: finalTotals.proteinG,
+        carbsG: finalTotals.carbsG,
+        fatG: finalTotals.fatG,
+        isCaffeinated,
+        category: 'custom',
+      });
+      setPresetSavedNotice(`Saved "${trimmedMealName}" to Quick Presets.`);
+    } catch (err: unknown) {
+      setErrorInfo({
+        message: err instanceof Error ? err.message : 'Failed to save preset.',
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  function handleVoiceDictation() {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+      };
+    };
+    const SpeechCtor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
+    if (!SpeechCtor) return;
+    const recognition = new SpeechCtor();
+    recognition.lang = 'en-US';
+    recognition.interimResults = false;
+    setIsListening(true);
+    recognition.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript ?? '';
+      if (transcript) {
+        setTextDescription((prev) =>
+          prev.trim() ? `${prev.trim()}, ${transcript}` : transcript,
+        );
+      }
+    };
+    recognition.onerror = () => setIsListening(false);
+    recognition.onend = () => setIsListening(false);
+    recognition.start();
+  }
+
+  const speechSupported =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as unknown as Record<string, unknown>).SpeechRecognition ||
+        (window as unknown as Record<string, unknown>).webkitSpeechRecognition,
+    );
 
   const isBusy = statusPhase !== 'idle';
   const isProxyMode = state.settings.geminiApiEndpointMode === 'proxy';
@@ -406,104 +565,228 @@ export function MealPhotoModal({
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="AI Meal Photo Estimator">
       <div className="space-y-4">
-        {/* Upload / Camera Controls (single file input shared by gallery & camera) */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          aria-label="Upload meal photo"
-          onChange={handleFileChange}
-          className="sr-only"
-        />
-        <div className="grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              const input = fileInputRef.current;
-              if (!input) return;
-              input.removeAttribute('capture');
-              input.click();
-            }}
-            className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/90 px-3 text-xs font-semibold text-slate-100 transition-colors hover:bg-slate-800"
-          >
-            <ImagePlus className="h-4 w-4 text-emerald-400" />
-            <span>Upload Photo</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const input = fileInputRef.current;
-              if (!input) return;
-              input.setAttribute('capture', 'environment');
-              input.click();
-            }}
-            className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/90 px-3 text-xs font-semibold text-slate-100 transition-colors hover:bg-slate-800"
-          >
-            <Camera className="h-4 w-4 text-cyan-400" />
-            <span>Take Photo</span>
-          </button>
-        </div>
-
-        {resizedImage && (
-          <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/80">
-            <img
-              src={resizedImage.dataUrl}
-              alt="Selected meal preview"
-              className="max-h-44 w-full object-cover"
-            />
-            <div className="flex items-center justify-between px-3 py-1.5 text-[11px] text-slate-400">
-              <span className="truncate pr-2">
-                {selectedFile?.name ?? 'Meal photo'}
-              </span>
-              <span className="shrink-0">
-                {Math.max(1, Math.round(resizedImage.resizedSizeBytes / 1024))}{' '}
-                KB
-              </span>
-            </div>
-          </div>
-        )}
-
-        <div>
-          <label
-            htmlFor="ai-meal-context"
-            className="mb-1 block text-xs font-medium text-slate-300"
-          >
-            Optional Context
-          </label>
-          <input
-            id="ai-meal-context"
-            aria-label="Meal context"
-            type="text"
-            placeholder="e.g., peeled chicken skin, 2 tbsp rice, no sauce"
-            value={contextText}
-            onChange={(e) => setContextText(e.target.value)}
-            className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-          />
-        </div>
-
-        <button
-          type="button"
-          aria-busy={isBusy}
-          disabled={isBusy || !resizedImage}
-          onClick={() => void runAnalysis()}
-          className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 text-sm font-bold text-slate-950 transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
+        <div
+          className="grid grid-cols-3 gap-1 rounded-xl bg-slate-800/80 p-1"
+          role="tablist"
+          aria-label="AI meal input mode"
         >
-          {isBusy ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>
-                {statusPhase === 'preparing'
-                  ? 'Preparing photo...'
-                  : 'Analyzing with Gemini 2.5 Flash...'}
-              </span>
-            </>
-          ) : (
-            <>
-              <Sparkles className="h-4 w-4" />
-              <span>{hasEstimate ? 'Re-Analyze Meal' : 'Analyze Meal'}</span>
-            </>
-          )}
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'photo'}
+            onClick={() => {
+              setActiveTab('photo');
+              setErrorInfo(null);
+            }}
+            className={`min-h-[38px] rounded-lg px-2 text-xs font-semibold transition-colors ${
+              activeTab === 'photo'
+                ? 'bg-cyan-500 text-slate-950'
+                : 'text-slate-300 hover:text-slate-100'
+            }`}
+          >
+            Photo
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'text'}
+            onClick={() => {
+              setActiveTab('text');
+              setErrorInfo(null);
+            }}
+            className={`min-h-[38px] rounded-lg px-2 text-xs font-semibold transition-colors ${
+              activeTab === 'text'
+                ? 'bg-cyan-500 text-slate-950'
+                : 'text-slate-300 hover:text-slate-100'
+            }`}
+          >
+            Text / Voice
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'label'}
+            onClick={() => {
+              setActiveTab('label');
+              setErrorInfo(null);
+            }}
+            className={`min-h-[38px] rounded-lg px-2 text-xs font-semibold transition-colors ${
+              activeTab === 'label'
+                ? 'bg-cyan-500 text-slate-950'
+                : 'text-slate-300 hover:text-slate-100'
+            }`}
+          >
+            Label → Preset
+          </button>
+        </div>
+
+        {activeTab === 'text' ? (
+          <div className="space-y-3">
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="ai-meal-description"
+                  className="block text-xs font-medium text-slate-300"
+                >
+                  Describe Your Meal
+                </label>
+                {speechSupported && (
+                  <button
+                    type="button"
+                    onClick={handleVoiceDictation}
+                    className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-300"
+                  >
+                    <Mic className="h-3 w-3" />
+                    <span>{isListening ? 'Listening...' : 'Dictate'}</span>
+                  </button>
+                )}
+              </div>
+              <textarea
+                id="ai-meal-description"
+                aria-label="Meal description"
+                rows={3}
+                placeholder="e.g., 2 fried eggs, 1 cup garlic rice, and chicken adobo"
+                value={textDescription}
+                onChange={(e) => setTextDescription(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              aria-busy={isBusy}
+              disabled={isBusy || !textDescription.trim()}
+              onClick={() => void runAnalysis()}
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 text-sm font-bold text-slate-950 transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isBusy ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Estimating with Gemini Flash...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4" />
+                  <span>Estimate Macros</span>
+                </>
+              )}
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* Upload / Camera Controls (single file input shared by gallery & camera) */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              aria-label="Upload meal photo"
+              onChange={handleFileChange}
+              className="sr-only"
+            />
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const input = fileInputRef.current;
+                  if (!input) return;
+                  input.removeAttribute('capture');
+                  input.click();
+                }}
+                className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/90 px-3 text-xs font-semibold text-slate-100 transition-colors hover:bg-slate-800"
+              >
+                <ImagePlus className="h-4 w-4 text-emerald-400" />
+                <span>Upload Photo</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const input = fileInputRef.current;
+                  if (!input) return;
+                  input.setAttribute('capture', 'environment');
+                  input.click();
+                }}
+                className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/90 px-3 text-xs font-semibold text-slate-100 transition-colors hover:bg-slate-800"
+              >
+                <Camera className="h-4 w-4 text-cyan-400" />
+                <span>Take Photo</span>
+              </button>
+            </div>
+
+            {resizedImage && (
+              <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/80">
+                <img
+                  src={resizedImage.dataUrl}
+                  alt="Selected meal preview"
+                  className="max-h-44 w-full object-cover"
+                />
+                <div className="flex items-center justify-between px-3 py-1.5 text-[11px] text-slate-400">
+                  <span className="truncate pr-2">
+                    {selectedFile?.name ?? 'Meal photo'}
+                  </span>
+                  <span className="shrink-0">
+                    {Math.max(
+                      1,
+                      Math.round(resizedImage.resizedSizeBytes / 1024),
+                    )}{' '}
+                    KB
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="ai-meal-context"
+                className="mb-1 block text-xs font-medium text-slate-300"
+              >
+                Optional Context
+              </label>
+              <input
+                id="ai-meal-context"
+                aria-label="Meal context"
+                type="text"
+                placeholder={
+                  activeTab === 'label'
+                    ? 'e.g., product brand name or flavor'
+                    : 'e.g., peeled chicken skin, 2 tbsp rice, no sauce'
+                }
+                value={contextText}
+                onChange={(e) => setContextText(e.target.value)}
+                className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              aria-busy={isBusy}
+              disabled={isBusy || !resizedImage}
+              onClick={() => void runAnalysis()}
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 text-sm font-bold text-slate-950 transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isBusy ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>
+                    {statusPhase === 'preparing'
+                      ? 'Preparing photo...'
+                      : 'Analyzing with Gemini Flash...'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4" />
+                  <span>
+                    {activeTab === 'label'
+                      ? 'Scan Nutrition Label'
+                      : hasEstimate
+                        ? 'Re-Analyze Meal'
+                        : 'Analyze Meal'}
+                  </span>
+                </>
+              )}
+            </button>
+          </>
+        )}
 
         {errorInfo && (
           <div
@@ -890,14 +1173,33 @@ export function MealPhotoModal({
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={isSaving || effectiveItems.length === 0}
-              onClick={() => void handleSaveToDailyLog()}
-              className="min-h-[48px] w-full rounded-xl bg-emerald-500 px-4 text-sm font-bold text-slate-950 transition-colors hover:bg-emerald-400 disabled:opacity-50"
-            >
-              {isSaving ? 'Saving...' : 'Save to Daily Log'}
-            </button>
+            {presetSavedNotice && (
+              <div
+                role="status"
+                className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200"
+              >
+                {presetSavedNotice}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={isSaving || effectiveItems.length === 0}
+                onClick={() => void handleSaveToDailyLog()}
+                className="min-h-[48px] w-full rounded-xl bg-emerald-500 px-4 text-sm font-bold text-slate-950 transition-colors hover:bg-emerald-400 disabled:opacity-50"
+              >
+                {isSaving ? 'Saving...' : 'Save to Daily Log'}
+              </button>
+              <button
+                type="button"
+                disabled={isSaving || effectiveItems.length === 0}
+                onClick={() => void handleSaveAsPreset()}
+                className="min-h-[44px] w-full rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-4 text-xs font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/25 disabled:opacity-50"
+              >
+                Save as Reusable Preset
+              </button>
+            </div>
           </div>
         )}
       </div>

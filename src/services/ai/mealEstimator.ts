@@ -561,3 +561,195 @@ export async function estimateMealFromImage(
     ...(modelUsed ? { modelUsed } : {}),
   };
 }
+
+export interface EstimateMealFromTextInput {
+  description: string;
+  apiKey?: string;
+  endpointMode?: 'direct' | 'proxy';
+  modelPreference?: GeminiModelPreference;
+  signal?: AbortSignal;
+}
+
+export async function estimateMealFromText(
+  input: EstimateMealFromTextInput,
+): Promise<EstimateMealResult> {
+  const description = input.description.trim();
+  if (!description) {
+    throw new MealEstimatorError(
+      'EMPTY_RESULT',
+      'Please describe what you ate first.',
+      {
+        actionableHint:
+          'Enter a meal description like "2 fried eggs, 1 cup rice, chicken adobo".',
+      },
+    );
+  }
+
+  const mode = input.endpointMode ?? 'direct';
+  let response: Response;
+  let modelUsed: string | undefined;
+
+  if (mode === 'proxy') {
+    try {
+      response = await fetch(PROXY_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'text',
+          textDescription: description,
+          modelPreference: input.modelPreference,
+        }),
+        signal: input.signal,
+      });
+    } catch (err: unknown) {
+      if (isAbortError(err)) throw err;
+      throw new MealEstimatorError(
+        'NETWORK_ERROR',
+        'Unable to reach the meal estimator service.',
+        { actionableHint: 'Check your internet connection and retry.' },
+      );
+    }
+  } else {
+    const apiKey = resolveGeminiApiKey(input.apiKey);
+    if (!apiKey) {
+      throw new MealEstimatorError(
+        'MISSING_API_KEY',
+        'No Gemini API key is configured.',
+        {
+          actionableHint:
+            'Add your Gemini API key below or in the Settings tab (or switch endpoint mode to Proxy).',
+        },
+      );
+    }
+    try {
+      const prompt = `Estimate every food or drink item in this meal description with realistic portion sizes (e.g. "1 cup", "150g") and non-negative macros (calories, proteinG, carbsG, fatG) as valid JSON: ${description}`;
+      const result = await fetchGeminiWithFallback({
+        apiKey,
+        modelPreference: input.modelPreference,
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: 'application/json',
+          responseSchema: GEMINI_MEAL_RESPONSE_SCHEMA,
+        },
+        signal: input.signal,
+      });
+      response = result.response;
+      modelUsed = result.modelUsed;
+    } catch (err: unknown) {
+      if (isAbortError(err)) throw err;
+      throw new MealEstimatorError(
+        'NETWORK_ERROR',
+        'Unable to reach the meal estimator service.',
+        { actionableHint: 'Check your internet connection and retry.' },
+      );
+    }
+  }
+
+  if (!response.ok) {
+    const upstreamMsg = await extractErrorMessage(response);
+    throw buildHttpError(response.status, upstreamMsg, mode);
+  }
+
+  const jsonPayload = (await response.json()) as unknown;
+  const parsed = parseMealEstimatePayload(jsonPayload);
+  return {
+    ...parsed,
+    ...(modelUsed ? { modelUsed } : {}),
+  };
+}
+
+export async function estimateNutritionLabelFromImage(
+  input: EstimateMealInput,
+): Promise<EstimateMealResult> {
+  const mode = input.endpointMode ?? 'direct';
+  const mimeType = input.mimeType?.trim() || 'image/jpeg';
+  let response: Response;
+  let modelUsed: string | undefined;
+
+  if (mode === 'proxy') {
+    try {
+      response = await fetch(PROXY_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'label',
+          imageBase64: input.imageBase64,
+          mimeType,
+          contextText: input.contextText?.trim() || undefined,
+          modelPreference: input.modelPreference,
+        }),
+        signal: input.signal,
+      });
+    } catch (err: unknown) {
+      if (isAbortError(err)) throw err;
+      throw new MealEstimatorError(
+        'NETWORK_ERROR',
+        'Unable to reach the nutrition label scanner.',
+        { actionableHint: 'Check your internet connection and retry.' },
+      );
+    }
+  } else {
+    const apiKey = resolveGeminiApiKey(input.apiKey);
+    if (!apiKey) {
+      throw new MealEstimatorError(
+        'MISSING_API_KEY',
+        'No Gemini API key is configured.',
+        {
+          actionableHint:
+            'Add your Gemini API key below or in the Settings tab (or switch endpoint mode to Proxy).',
+        },
+      );
+    }
+    const labelPrompt = [
+      'Read the Nutrition Facts label in this photo.',
+      'Set mealName to the product name (or "Packaged Food"), and return 1 item in items with portion set to the exact serving size on the label and calories, proteinG, carbsG, fatG per serving as valid JSON.',
+      input.contextText?.trim()
+        ? `Additional user context: ${input.contextText.trim()}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    try {
+      const result = await fetchGeminiWithFallback({
+        apiKey,
+        modelPreference: input.modelPreference,
+        contents: [
+          {
+            parts: [
+              { text: labelPrompt },
+              { inlineData: { mimeType, data: input.imageBase64 } },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+          responseSchema: GEMINI_MEAL_RESPONSE_SCHEMA,
+        },
+        signal: input.signal,
+      });
+      response = result.response;
+      modelUsed = result.modelUsed;
+    } catch (err: unknown) {
+      if (isAbortError(err)) throw err;
+      throw new MealEstimatorError(
+        'NETWORK_ERROR',
+        'Unable to reach the nutrition label scanner.',
+        { actionableHint: 'Check your internet connection and retry.' },
+      );
+    }
+  }
+
+  if (!response.ok) {
+    const upstreamMsg = await extractErrorMessage(response);
+    throw buildHttpError(response.status, upstreamMsg, mode);
+  }
+
+  const jsonPayload = (await response.json()) as unknown;
+  const parsed = parseMealEstimatePayload(jsonPayload);
+  return {
+    ...parsed,
+    ...(modelUsed ? { modelUsed } : {}),
+  };
+}

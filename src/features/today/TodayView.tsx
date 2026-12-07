@@ -4,7 +4,10 @@ import {
   ChevronRight,
   Coffee,
   Copy,
+  Droplets,
   Flame,
+  Footprints,
+  MessageSquareText,
   Pencil,
   Plus,
   Sparkles,
@@ -25,7 +28,7 @@ import {
 } from '../../domain/training';
 import type { MealEntry } from '../../domain/types';
 import { useFitness } from '../../state/FitnessContext';
-import { MealPhotoModal } from './MealPhotoModal';
+import { MealPhotoModal, type AiMealInputTab } from './MealPhotoModal';
 import { QuickAddSheet } from './QuickAddSheet';
 
 function getCurrentHHmm(): string {
@@ -42,6 +45,7 @@ export function TodayView() {
     addMeal,
     deleteMeal,
     logCardioForDate,
+    updateDailyMetrics,
   } = useFitness();
 
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -50,7 +54,9 @@ export function TodayView() {
   >('presets');
   const [editingMeal, setEditingMeal] = useState<MealEntry | null>(null);
   const [mealPhotoOpen, setMealPhotoOpen] = useState(false);
+  const [aiModalTab, setAiModalTab] = useState<AiMealInputTab>('photo');
   const [advisorStatus, setAdvisorStatus] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState<string | null>(null);
 
   const todayIso = formatIsoDateLocal(new Date());
 
@@ -98,6 +104,7 @@ export function TodayView() {
         cardioBurnToday,
         currentHour: new Date().getHours(),
         currentWeightKg,
+        caffeineCutoffHour: state.profile.caffeineCutoffHour,
       }),
     [
       remaining.calories,
@@ -106,8 +113,64 @@ export function TodayView() {
       state.targets.fatG,
       cardioBurnToday,
       currentWeightKg,
+      state.profile.caffeineCutoffHour,
     ],
   );
+
+  const customHighProteinPreset = useMemo(
+    () =>
+      state.presets
+        .filter((p) => p.category === 'custom' && p.proteinG >= 15)
+        .sort((a, b) => b.proteinG - a.proteinG)[0] ?? null,
+    [state.presets],
+  );
+
+  const dayMetrics = state.dailyMetrics?.[selectedDate] ?? {
+    waterMl: 0,
+    steps: 0,
+  };
+
+  const yesterdayIso = addDaysIsoDate(selectedDate, -1);
+  const yesterdayMeals = useMemo(
+    () =>
+      state.meals.filter(
+        (m) =>
+          m.date === yesterdayIso &&
+          m.source !== 'seed' &&
+          !m.id.startsWith('seed-'),
+      ),
+    [state.meals, yesterdayIso],
+  );
+
+  async function handleCopyFromYesterday() {
+    let copied = 0;
+    for (const m of yesterdayMeals) {
+      const alreadyExists = dayMeals.some(
+        (existing) => existing.name === m.name && existing.time === m.time,
+      );
+      if (alreadyExists) continue;
+      await addMeal({
+        date: selectedDate,
+        time: m.time,
+        name: m.name,
+        calories: m.calories,
+        proteinG: m.proteinG,
+        carbsG: m.carbsG,
+        fatG: m.fatG,
+        source: m.source,
+        isCaffeinated: m.isCaffeinated,
+        caffeineVariant: m.caffeineVariant,
+        notes: m.notes,
+        aiItems: m.aiItems,
+      });
+      copied += 1;
+    }
+    setCopyStatus(
+      copied > 0
+        ? `Copied ${copied} meal${copied === 1 ? '' : 's'} from ${yesterdayIso}.`
+        : `All meals from ${yesterdayIso} are already logged today.`,
+    );
+  }
 
   function openQuickAdd(mode: 'presets' | 'manual') {
     setEditingMeal(null);
@@ -308,13 +371,28 @@ export function TodayView() {
           </button>
           <button
             type="button"
-            onClick={() => setMealPhotoOpen(true)}
+            onClick={() => {
+              setAiModalTab('photo');
+              setMealPhotoOpen(true);
+            }}
             className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 text-sm font-bold text-cyan-300 transition-colors hover:bg-cyan-500/25"
           >
             <Camera className="h-4 w-4" />
             <span>AI Meal Photo</span>
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setAiModalTab('text');
+            setMealPhotoOpen(true);
+          }}
+          className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-800"
+        >
+          <MessageSquareText className="h-4 w-4 text-cyan-300" />
+          <span>AI Text / Voice Meal</span>
+        </button>
       </div>
 
       {/* Smart Evening Advisor Card */}
@@ -365,25 +443,163 @@ export function TodayView() {
                     {advice.suggestedWalkBurnKcal ?? 125} kcal)
                   </button>
                 )}
+              {remaining.proteinG >= 15 && customHighProteinPreset && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void addMeal({
+                      date: selectedDate,
+                      time: getCurrentHHmm(),
+                      name: customHighProteinPreset.name,
+                      calories: customHighProteinPreset.calories,
+                      proteinG: customHighProteinPreset.proteinG,
+                      carbsG: customHighProteinPreset.carbsG,
+                      fatG: customHighProteinPreset.fatG,
+                      source: 'preset',
+                      isCaffeinated: customHighProteinPreset.isCaffeinated,
+                    });
+                    setAdvisorStatus(
+                      `Logged ${customHighProteinPreset.name} (+${customHighProteinPreset.proteinG}g protein).`,
+                    );
+                  }}
+                  className="min-h-[44px] w-full rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20"
+                >
+                  Log {customHighProteinPreset.name} (+
+                  {customHighProteinPreset.proteinG}g P)
+                </button>
+              )}
             </div>
           )}
       </div>
 
+      {/* Hydration & Daily Steps Card */}
+      <div className="min-w-0 space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <div className="flex items-center justify-between gap-1 text-xs">
+              <span className="inline-flex items-center gap-1 font-semibold text-cyan-300">
+                <Droplets className="h-3.5 w-3.5" />
+                Water
+              </span>
+              <span className="tabular-nums text-slate-300">
+                {dayMetrics.waterMl} / 2500 ml
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  void updateDailyMetrics(selectedDate, {
+                    waterMl: dayMetrics.waterMl + 250,
+                  })
+                }
+                className="min-h-[36px] flex-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/25"
+              >
+                +250 ml
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void updateDailyMetrics(selectedDate, {
+                    waterMl: dayMetrics.waterMl + 500,
+                  })
+                }
+                className="min-h-[36px] flex-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/25"
+              >
+                +500 ml
+              </button>
+            </div>
+            {dayMetrics.waterMl > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  void updateDailyMetrics(selectedDate, { waterMl: 0 })
+                }
+                className="w-full text-center text-[11px] text-slate-500 hover:text-slate-300"
+              >
+                Reset water
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <div className="flex items-center justify-between gap-1 text-xs">
+              <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
+                <Footprints className="h-3.5 w-3.5" />
+                Steps
+              </span>
+              <span className="tabular-nums text-slate-300">
+                {dayMetrics.steps.toLocaleString()} / 8k
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  void updateDailyMetrics(selectedDate, {
+                    steps: dayMetrics.steps + 1000,
+                  })
+                }
+                className="min-h-[36px] flex-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+              >
+                +1,000 steps
+              </button>
+              <input
+                type="number"
+                min={0}
+                step={100}
+                aria-label="Daily steps"
+                value={dayMetrics.steps || ''}
+                placeholder="0"
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  void updateDailyMetrics(selectedDate, {
+                    steps: Number.isFinite(val) && val >= 0 ? val : 0,
+                  });
+                }}
+                className="min-h-[36px] w-full rounded-lg border border-slate-700 bg-slate-900 px-2 text-xs tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Daily Meal Log CRUD */}
       <div className="min-w-0 space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-200">
             Meals ({dayMeals.length})
           </h3>
-          <button
-            type="button"
-            onClick={() => openQuickAdd('manual')}
-            className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/80 px-3 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-800"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Manual
-          </button>
+          <div className="flex items-center gap-1.5">
+            {yesterdayMeals.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleCopyFromYesterday()}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/25"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                <span>Copy Yesterday</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => openQuickAdd('manual')}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/80 px-3 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-800"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Manual
+            </button>
+          </div>
         </div>
+
+        {copyStatus && (
+          <div
+            role="status"
+            className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200"
+          >
+            {copyStatus}
+          </div>
+        )}
 
         {dayMeals.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-800 px-4 py-6 text-center text-xs text-slate-400">
@@ -406,6 +622,11 @@ export function TodayView() {
                       {meal.source === 'ai_photo' && (
                         <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
                           AI Photo
+                        </span>
+                      )}
+                      {meal.source === 'ai_text' && (
+                        <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
+                          AI Text
                         </span>
                       )}
                       {meal.isCaffeinated && (
@@ -502,6 +723,7 @@ export function TodayView() {
       <MealPhotoModal
         isOpen={mealPhotoOpen}
         onClose={() => setMealPhotoOpen(false)}
+        initialTab={aiModalTab}
       />
     </section>
   );

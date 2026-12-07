@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Dumbbell, Plus, Timer } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  Award,
+  Check,
+  Dumbbell,
+  Plus,
+  Timer,
+  Trash2,
+} from 'lucide-react';
 import { getPreviousExercisePerformance } from '../../domain/training';
 import type {
   ExerciseLog,
@@ -7,6 +15,55 @@ import type {
   IsoDate,
   WorkoutSession,
 } from '../../domain/types';
+
+export function calculateBarbellPlates(
+  totalWeightKg: number,
+  barWeightKg = 20,
+): {
+  perSideKg: number;
+  plates: { weight: number; count: number }[];
+  remainderKg: number;
+} {
+  if (!Number.isFinite(totalWeightKg) || totalWeightKg <= barWeightKg) {
+    return { perSideKg: 0, plates: [], remainderKg: 0 };
+  }
+  const perSideKg = Math.round(((totalWeightKg - barWeightKg) / 2) * 100) / 100;
+  let remaining = perSideKg;
+  const availablePlates = [20, 15, 10, 5, 2.5, 1.25];
+  const plates: { weight: number; count: number }[] = [];
+  for (const plate of availablePlates) {
+    const count = Math.floor((remaining + 1e-6) / plate);
+    if (count > 0) {
+      plates.push({ weight: plate, count });
+      remaining = Math.round((remaining - count * plate) * 100) / 100;
+    }
+  }
+  return { perSideKg, plates, remainderKg: remaining };
+}
+
+const SWAP_ALTERNATIVES: Record<ExerciseLog['equipment'], string[]> = {
+  barbell: [
+    'Barbell Back Squat',
+    'Barbell Romanian Deadlift',
+    'Barbell Bench Press',
+    'Barbell Bent-Over Row',
+    'Barbell Overhead Press',
+  ],
+  dumbbell: [
+    'Dumbbell Goblet Squat',
+    'Incline Dumbbell Press',
+    'Dumbbell Shoulder Press',
+    'Dumbbell Romanian Deadlift',
+    'One-Arm Dumbbell Row',
+  ],
+  bodyweight: [
+    'Push-Ups',
+    'Bodyweight Squat',
+    'Inverted Row',
+    'Glute Bridge',
+    'Plank Hold',
+  ],
+};
 
 export interface WorkoutLoggerProps {
   exercises: ExerciseLog[];
@@ -55,6 +112,10 @@ export function WorkoutLogger({
 }: WorkoutLoggerProps) {
   const [draftExercises, setDraftExercises] =
     useState<ExerciseLog[]>(exercises);
+  const [plateCalcOpenById, setPlateCalcOpenById] = useState<
+    Record<string, boolean>
+  >({});
+  const [barWeightKg, setBarWeightKg] = useState<20 | 15>(20);
   const draftByDateRef = useRef<Map<IsoDate, ExerciseLog[]>>(new Map());
   const pendingSavesByDateRef = useRef<Map<IsoDate, number>>(new Map());
   const draftRef = useRef<ExerciseLog[]>(exercises);
@@ -130,6 +191,53 @@ export function WorkoutLogger({
     commitExercises(nextExercises);
   };
 
+  const handleRemoveExercise = (exerciseIndex: number) => {
+    const nextExercises = draftRef.current.filter(
+      (_, idx) => idx !== exerciseIndex,
+    );
+    commitExercises(nextExercises);
+  };
+
+  const handleSwapExercise = (exerciseIndex: number) => {
+    const nextExercises = draftRef.current.map((ex, idx) => {
+      if (idx !== exerciseIndex) return ex;
+      const options = SWAP_ALTERNATIVES[ex.equipment] ?? SWAP_ALTERNATIVES.dumbbell;
+      const currentIdx = options.findIndex(
+        (name) => name.toLowerCase() === ex.name.toLowerCase(),
+      );
+      const nextName = options[(currentIdx + 1) % options.length];
+      return {
+        ...ex,
+        exerciseId: nextName.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
+        name: nextName,
+      };
+    });
+    commitExercises(nextExercises);
+  };
+
+  const handleFillPreviousSets = (
+    exerciseIndex: number,
+    prevSets: ExerciseSetLog[],
+  ) => {
+    const nextExercises = draftRef.current.map((ex, idx) => {
+      if (idx !== exerciseIndex) return ex;
+      return {
+        ...ex,
+        sets: ex.sets.map((s, sIdx) => {
+          if (s.completed) return s;
+          const prev = prevSets[sIdx] ?? prevSets[prevSets.length - 1];
+          if (!prev) return s;
+          return {
+            ...s,
+            weightKg: s.weightKg ?? prev.weightKg,
+            reps: s.reps ?? prev.reps,
+          };
+        }),
+      };
+    });
+    commitExercises(nextExercises);
+  };
+
   return (
     <div className="space-y-3">
       {draftExercises.map((exercise, exerciseIndex) => {
@@ -138,7 +246,23 @@ export function WorkoutLogger({
           selectedDate,
           workouts,
         );
+        const priorBestWeightKg = workouts
+          .filter((w) => w.date < selectedDate)
+          .flatMap((w) => w.exercises)
+          .filter((ex) => ex.exerciseId === exercise.exerciseId)
+          .flatMap((ex) => ex.sets)
+          .filter((s) => s.completed && typeof s.weightKg === 'number')
+          .reduce((max, s) => Math.max(max, s.weightKg ?? 0), 0);
         const completedSetsCount = exercise.sets.filter((s) => s.completed).length;
+        const hasPrevValues = Boolean(
+          previousSets?.some((s) => s.weightKg !== null || s.reps !== null),
+        );
+        const plateWeightTarget =
+          exercise.sets.find((s) => typeof s.weightKg === 'number' && s.weightKg > 0)
+            ?.weightKg ??
+          exercise.suggestedWeightKg ??
+          60;
+        const plateCalcOpen = Boolean(plateCalcOpenById[exercise.exerciseId]);
 
         return (
           <article
@@ -185,16 +309,112 @@ export function WorkoutLogger({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => onSetCompleted?.(exercise.defaultRestSec)}
-                aria-label={`Start ${formatRestLabel(exercise.defaultRestSec)} rest timer`}
-                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-semibold text-amber-300 transition-colors hover:bg-amber-500/20"
-              >
-                <Timer className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Rest {formatRestLabel(exercise.defaultRestSec)}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {hasPrevValues && previousSets && (
+                  <button
+                    type="button"
+                    aria-label={`Fill previous sets for ${exercise.name}`}
+                    onClick={() =>
+                      handleFillPreviousSets(exerciseIndex, previousSets)
+                    }
+                    className="min-h-[40px] rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-2.5 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/25"
+                  >
+                    Fill Prev
+                  </button>
+                )}
+                {exercise.equipment === 'barbell' && (
+                  <button
+                    type="button"
+                    aria-label={`Plate calculator for ${exercise.name}`}
+                    aria-expanded={plateCalcOpen}
+                    onClick={() =>
+                      setPlateCalcOpenById((prev) => ({
+                        ...prev,
+                        [exercise.exerciseId]: !prev[exercise.exerciseId],
+                      }))
+                    }
+                    className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-800 px-2.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
+                  >
+                    Plates
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onSetCompleted?.(exercise.defaultRestSec)}
+                  aria-label={`Start ${formatRestLabel(exercise.defaultRestSec)} rest timer`}
+                  className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 text-xs font-semibold text-amber-300 transition-colors hover:bg-amber-500/20"
+                >
+                  <Timer className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Rest {formatRestLabel(exercise.defaultRestSec)}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Swap exercise ${exercise.name}`}
+                  onClick={() => handleSwapExercise(exerciseIndex)}
+                  className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Delete exercise ${exercise.name}`}
+                  onClick={() => handleRemoveExercise(exerciseIndex)}
+                  className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-400 hover:border-rose-500/40 hover:text-rose-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
+
+            {plateCalcOpen && exercise.equipment === 'barbell' && (
+              <div className="space-y-1.5 rounded-xl border border-slate-700 bg-slate-950/70 p-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-200">
+                    Barbell Plates ({plateWeightTarget} kg total)
+                  </span>
+                  <div className="flex gap-1">
+                    {([20, 15] as const).map((bw) => (
+                      <button
+                        key={bw}
+                        type="button"
+                        onClick={() => setBarWeightKg(bw)}
+                        className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                          barWeightKg === bw
+                            ? 'bg-emerald-500 text-slate-950'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {bw}kg bar
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {(() => {
+                  const calc = calculateBarbellPlates(
+                    plateWeightTarget,
+                    barWeightKg,
+                  );
+                  if (calc.plates.length === 0) {
+                    return (
+                      <div className="text-slate-400">
+                        Empty {barWeightKg} kg bar (no plates needed).
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="text-cyan-300">
+                      Each side ({calc.perSideKg} kg):{' '}
+                      {calc.plates
+                        .map((p) => `${p.weight}kg × ${p.count}`)
+                        .join(' + ')}
+                      {calc.remainderKg > 0
+                        ? ` (${calc.remainderKg}kg remainder)`
+                        : ''}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
 
             <div className="space-y-2">
               {exercise.sets.map((set, setIndex) => {
@@ -210,12 +430,22 @@ export function WorkoutLogger({
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <span className="text-xs font-semibold text-slate-200">
-                        Set {set.setNumber}{' '}
-                        <span className="font-normal text-slate-400">
-                          · Target {set.targetRepsMin}–{set.targetRepsMax} reps
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-slate-200">
+                          Set {set.setNumber}{' '}
+                          <span className="font-normal text-slate-400">
+                            · Target {set.targetRepsMin}–{set.targetRepsMax} reps
+                          </span>
                         </span>
-                      </span>
+                        {set.completed &&
+                          priorBestWeightKg > 0 &&
+                          (set.weightKg ?? 0) > priorBestWeightKg && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                              <Award className="h-3 w-3" />
+                              New PR
+                            </span>
+                          )}
+                      </div>
                       {prevLabel && (
                         <span className="text-xs font-medium text-cyan-300">
                           {prevLabel}

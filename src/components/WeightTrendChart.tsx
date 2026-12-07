@@ -1,4 +1,7 @@
-import { buildTrajectorySeries } from '../domain/progress';
+import {
+  buildTrajectorySeries,
+  computeMovingAverageWeightSeries,
+} from '../domain/progress';
 import { diffDaysIsoDate } from '../domain/training';
 import type { IsoDate, UserProfile, WeighInEntry } from '../domain/types';
 
@@ -97,6 +100,11 @@ export function WeightTrendChart({
     .map((pt) => `${pt.cx},${pt.cy}`)
     .join(' ');
 
+  const movingAvgSeries = computeMovingAverageWeightSeries(sortedWeighIns, 7);
+  const movingAvgPointsAttr = movingAvgSeries
+    .map((pt) => `${xForDate(pt.date)},${yForWeight(pt.avgWeightKg)}`)
+    .join(' ');
+
   const yTicks = [0, 1, 2, 3].map((idx) => {
     const value = yMin + (ySpan * idx) / 3;
     return {
@@ -191,6 +199,20 @@ export function WeightTrendChart({
             />
           )}
 
+          {/* 7-day moving average polyline */}
+          {movingAvgSeries.length >= 2 && (
+            <polyline
+              data-testid="moving-avg-weight-line"
+              fill="none"
+              stroke="#f59e0b"
+              strokeWidth="1.75"
+              strokeOpacity="0.85"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={movingAvgPointsAttr}
+            />
+          )}
+
           {/* Actual logged weigh-in point markers */}
           {actualCoords.map(({ entry, cx, cy }) => (
             <circle
@@ -257,6 +279,12 @@ export function WeightTrendChart({
             <span className="inline-block w-4 border-t-2 border-dashed border-cyan-400" />
             Target Trajectory
           </span>
+          {movingAvgSeries.length >= 2 && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block w-4 border-t-2 border-amber-400" />
+              7d Avg
+            </span>
+          )}
         </div>
         {sortedWeighIns.length === 0 && (
           <span className="text-slate-400">No weigh-ins logged yet</span>

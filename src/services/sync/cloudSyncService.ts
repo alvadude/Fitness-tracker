@@ -1,5 +1,6 @@
 import { CURRENT_SEED_REVISION } from '../../domain/seed';
 import type {
+  DailyMetrics,
   FitnessAppState,
   FitnessBackupPayload,
   FoodPreset,
@@ -198,6 +199,7 @@ function backupToAppState(
     weighIns: backup.weighIns,
     settings: backup.settings,
     ...(backup.weeklyPlan ? { weeklyPlan: backup.weeklyPlan } : {}),
+    ...(backup.dailyMetrics ? { dailyMetrics: backup.dailyMetrics } : {}),
   };
 }
 
@@ -289,6 +291,27 @@ function unionPresets(
     byId.set(p.id, p);
   }
   return Array.from(byId.values());
+}
+
+function unionDailyMetrics(
+  localMetrics: Record<string, DailyMetrics> | undefined,
+  cloudMetrics: Record<string, DailyMetrics> | undefined,
+): Record<string, DailyMetrics> | undefined {
+  if (!localMetrics && !cloudMetrics) return undefined;
+  const merged: Record<string, DailyMetrics> = {};
+  const allDates = new Set([
+    ...Object.keys(cloudMetrics ?? {}),
+    ...Object.keys(localMetrics ?? {}),
+  ]);
+  for (const date of allDates) {
+    const l = localMetrics?.[date];
+    const c = cloudMetrics?.[date];
+    merged[date] = {
+      waterMl: Math.max(l?.waterMl ?? 0, c?.waterMl ?? 0),
+      steps: Math.max(l?.steps ?? 0, c?.steps ?? 0),
+    };
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
 function mergeWeeklyPlan(
@@ -392,6 +415,10 @@ export function mergeCloudAndLocalBackup(
     localState.weighIns,
     cloudBackup.weighIns,
   );
+  const mergedMetrics = unionDailyMetrics(
+    localState.dailyMetrics,
+    cloudBackup.dailyMetrics,
+  );
   const targetRevision = Math.max(localRev, cloudRevision) + 1;
   const nextState: FitnessAppState = {
     initialized: true,
@@ -413,6 +440,7 @@ export function mergeCloudAndLocalBackup(
       : mergedWeighIns,
     settings: primary.settings,
     ...(mergedPlan ? { weeklyPlan: mergedPlan } : {}),
+    ...(mergedMetrics ? { dailyMetrics: mergedMetrics } : {}),
   };
 
   return {
@@ -544,6 +572,9 @@ export async function syncAllProfilesWithCloud(options: {
           settings: mergeResult.nextState.settings,
           ...(mergeResult.nextState.weeklyPlan
             ? { weeklyPlan: mergeResult.nextState.weeklyPlan }
+            : {}),
+          ...(mergeResult.nextState.dailyMetrics
+            ? { dailyMetrics: mergeResult.nextState.dailyMetrics }
             : {}),
         });
         await repo.importBackup(backupPayload);

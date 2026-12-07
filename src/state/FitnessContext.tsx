@@ -22,6 +22,7 @@ import { formatIsoDateLocal, getDayTypeForDate } from '../domain/training';
 import type {
   AppSettings,
   CardioLog,
+  DailyMetrics,
   FitnessAppState,
   FoodPreset,
   IsoDate,
@@ -94,6 +95,10 @@ export interface FitnessContextValue {
   setDailyPlanStatus: (
     date: IsoDate,
     status: WorkoutCompletionStatus,
+  ) => Promise<void>;
+  updateDailyMetrics: (
+    date: IsoDate,
+    partial: Partial<DailyMetrics>,
   ) => Promise<void>;
   saveGeminiApiKey: (key: string) => void;
   exportBackupJson: () => Promise<string>;
@@ -701,6 +706,36 @@ export function FitnessProvider({
     setGeminiApiKey(key.trim());
   }, []);
 
+  const updateDailyMetrics = useCallback(
+    (date: IsoDate, partial: Partial<DailyMetrics>) =>
+      enqueueMutation(async () => {
+        const current = await hydrateRepo(repo);
+        const prev = current.dailyMetrics?.[date] ?? { waterMl: 0, steps: 0 };
+        const nextEntry: DailyMetrics = {
+          waterMl: Math.max(0, Math.round(partial.waterMl ?? prev.waterMl)),
+          steps: Math.max(0, Math.round(partial.steps ?? prev.steps)),
+        };
+        const nextMetrics = {
+          ...(current.dailyMetrics ?? {}),
+          [date]: nextEntry,
+        };
+        if (typeof repo.saveDailyMetrics === 'function') {
+          await repo.saveDailyMetrics(nextMetrics);
+        }
+        const nextState: FitnessAppState = {
+          ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
+          dailyMetrics: nextMetrics,
+        };
+        if (activeRepoRef.current === repo) {
+          stateRef.current = nextState;
+          setState(nextState);
+        }
+      }),
+    [enqueueMutation, hydrateRepo, repo],
+  );
+
   const exportBackupJson = useCallback(
     () =>
       enqueueMutation(async () => {
@@ -924,6 +959,7 @@ export function FitnessProvider({
       updateSettings,
       saveWeeklyPlan,
       setDailyPlanStatus,
+      updateDailyMetrics,
       saveGeminiApiKey,
       exportBackupJson,
       importBackupJson,
@@ -954,6 +990,7 @@ export function FitnessProvider({
       updateSettings,
       saveWeeklyPlan,
       setDailyPlanStatus,
+      updateDailyMetrics,
       saveGeminiApiKey,
       exportBackupJson,
       importBackupJson,

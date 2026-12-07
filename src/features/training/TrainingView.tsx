@@ -8,6 +8,7 @@ import {
   Clock,
   Dumbbell,
   Moon,
+  Plus,
   Sparkles,
 } from 'lucide-react';
 import { WorkoutComplianceCalendar } from '../../components/WorkoutComplianceCalendar';
@@ -102,6 +103,14 @@ export function TrainingView() {
   const [timerTrigger, setTimerTrigger] =
     useState<RestTimerExternalStart | null>(null);
   const timerKeyRef = useRef<number>(1);
+  const [showAddExercise, setShowAddExercise] = useState(false);
+  const [customExName, setCustomExName] = useState('');
+  const [customExEquipment, setCustomExEquipment] = useState<
+    'barbell' | 'dumbbell' | 'bodyweight'
+  >('dumbbell');
+  const [customExSets, setCustomExSets] = useState('3');
+  const [customExRepsMin, setCustomExRepsMin] = useState('8');
+  const [customExRepsMax, setCustomExRepsMax] = useState('12');
 
   useEffect(() => {
     selectedDateRef.current = selectedDate;
@@ -703,6 +712,123 @@ export function TrainingView() {
           />
         </>
       )}
+
+      {/* Ad-hoc Custom Exercise Adder */}
+      <div className="space-y-2">
+        {!showAddExercise ? (
+          <button
+            type="button"
+            onClick={() => setShowAddExercise(true)}
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-700 bg-slate-900/60 px-4 text-xs font-semibold text-slate-300 transition-colors hover:border-cyan-500/50 hover:text-cyan-300"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Add Custom Exercise</span>
+          </button>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const trimmed = customExName.trim();
+              if (!trimmed) return;
+              const numSets = Math.max(1, Math.min(8, Number(customExSets) || 3));
+              const minR = Math.max(1, Number(customExRepsMin) || 8);
+              const maxR = Math.max(minR, Number(customExRepsMax) || 12);
+              const newExercise: ExerciseLog = {
+                exerciseId:
+                  trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '_') ||
+                  `custom_${Date.now()}`,
+                name: trimmed,
+                equipment: customExEquipment,
+                defaultRestSec: customExEquipment === 'barbell' ? 120 : 90,
+                sets: Array.from({ length: numSets }, (_, i) => ({
+                  setNumber: i + 1,
+                  targetRepsMin: minR,
+                  targetRepsMax: maxR,
+                  weightKg: null,
+                  reps: null,
+                  completed: false,
+                })),
+              };
+              void handleSaveExercises([...session.exercises, newExercise]);
+              setCustomExName('');
+              setShowAddExercise(false);
+            }}
+            className="space-y-2.5 rounded-2xl border border-slate-700 bg-slate-900/80 p-3.5"
+          >
+            <div className="text-xs font-semibold text-slate-100">
+              Add Exercise to {selectedDate}
+            </div>
+            <input
+              type="text"
+              aria-label="Custom exercise name"
+              required
+              placeholder="e.g., Dumbbell Bicep Curl"
+              value={customExName}
+              onChange={(e) => setCustomExName(e.target.value)}
+              className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-slate-100"
+            />
+            <div className="grid grid-cols-3 gap-2">
+              <select
+                aria-label="Custom exercise equipment"
+                value={customExEquipment}
+                onChange={(e) =>
+                  setCustomExEquipment(
+                    e.target.value as 'barbell' | 'dumbbell' | 'bodyweight',
+                  )
+                }
+                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
+              >
+                <option value="dumbbell">Dumbbell</option>
+                <option value="barbell">Barbell</option>
+                <option value="bodyweight">Bodyweight</option>
+              </select>
+              <input
+                type="number"
+                min={1}
+                max={8}
+                aria-label="Custom exercise sets"
+                value={customExSets}
+                onChange={(e) => setCustomExSets(e.target.value)}
+                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
+              />
+              <div className="flex items-center gap-1">
+                <input
+                  type="number"
+                  min={1}
+                  aria-label="Custom exercise min reps"
+                  value={customExRepsMin}
+                  onChange={(e) => setCustomExRepsMin(e.target.value)}
+                  className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
+                />
+                <span className="text-slate-500">–</span>
+                <input
+                  type="number"
+                  min={1}
+                  aria-label="Custom exercise max reps"
+                  value={customExRepsMax}
+                  onChange={(e) => setCustomExRepsMax(e.target.value)}
+                  className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
+                />
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                className="min-h-[40px] flex-1 rounded-xl bg-emerald-500 px-3 text-xs font-bold text-slate-950"
+              >
+                Add to Session
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddExercise(false)}
+                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-800 px-3 text-xs font-semibold text-slate-300"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
 
       <button
         type="button"

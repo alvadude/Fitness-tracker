@@ -25,6 +25,8 @@ export function WeighInModal({
   const [date, setDate] = useState<IsoDate>(defaultDate);
   const [weightInput, setWeightInput] = useState<string>('');
   const [isFasted, setIsFasted] = useState<boolean>(true);
+  const [waistInput, setWaistInput] = useState<string>('');
+  const [hipsInput, setHipsInput] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -41,6 +43,12 @@ export function WeighInModal({
       existingEntry ? String(existingEntry.weightKg) : '',
     );
     setIsFasted(existingEntry?.isFasted ?? true);
+    setWaistInput(
+      existingEntry?.waistCm !== undefined ? String(existingEntry.waistCm) : '',
+    );
+    setHipsInput(
+      existingEntry?.hipsCm !== undefined ? String(existingEntry.hipsCm) : '',
+    );
     setNotes(existingEntry?.notes ?? '');
     setError(null);
     setIsSaving(false);
@@ -76,6 +84,26 @@ export function WeighInModal({
     const roundedWeight = Math.round(parsedWeight * 100) / 100;
     const trimmedNotes = notes.trim();
 
+    let waistCm: number | undefined;
+    if (waistInput.trim().length > 0) {
+      const parsedWaist = Number(waistInput.trim());
+      if (!Number.isFinite(parsedWaist) || parsedWaist < 30 || parsedWaist > 200) {
+        setError('Waist measurement must be between 30 and 200 cm.');
+        return;
+      }
+      waistCm = Math.round(parsedWaist * 10) / 10;
+    }
+
+    let hipsCm: number | undefined;
+    if (hipsInput.trim().length > 0) {
+      const parsedHips = Number(hipsInput.trim());
+      if (!Number.isFinite(parsedHips) || parsedHips < 30 || parsedHips > 200) {
+        setError('Hips measurement must be between 30 and 200 cm.');
+        return;
+      }
+      hipsCm = Math.round(parsedHips * 10) / 10;
+    }
+
     isSavingRef.current = true;
     setIsSaving(true);
     try {
@@ -84,6 +112,8 @@ export function WeighInModal({
         date: trimmedDate,
         weightKg: roundedWeight,
         isFasted,
+        ...(waistCm !== undefined ? { waistCm } : {}),
+        ...(hipsCm !== undefined ? { hipsCm } : {}),
         notes: trimmedNotes.length > 0 ? trimmedNotes : undefined,
       });
       onClose();
@@ -166,6 +196,49 @@ export function WeighInModal({
             Fasted morning weigh-in (7:00 AM)
           </span>
         </label>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="weighin-waist"
+              className="block text-xs font-medium text-slate-300"
+            >
+              Waist (cm, optional)
+            </label>
+            <input
+              id="weighin-waist"
+              type="number"
+              inputMode="decimal"
+              step="0.5"
+              min={30}
+              max={200}
+              value={waistInput}
+              onChange={(e) => setWaistInput(e.target.value)}
+              placeholder="e.g. 88"
+              className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-base tabular-nums text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label
+              htmlFor="weighin-hips"
+              className="block text-xs font-medium text-slate-300"
+            >
+              Hips (cm, optional)
+            </label>
+            <input
+              id="weighin-hips"
+              type="number"
+              inputMode="decimal"
+              step="0.5"
+              min={30}
+              max={200}
+              value={hipsInput}
+              onChange={(e) => setHipsInput(e.target.value)}
+              placeholder="e.g. 98"
+              className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-base tabular-nums text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+        </div>
 
         <div className="space-y-1.5">
           <label

@@ -153,6 +153,7 @@ export function WeeklyPlannerPanel({
         workouts: state.workouts,
         referenceDate: selectedDate,
         modelPreference: state.settings.geminiModelPreference,
+        endpointMode: state.settings.geminiApiEndpointMode,
         apiKey: explicitKey ?? (geminiApiKey || undefined),
       });
 

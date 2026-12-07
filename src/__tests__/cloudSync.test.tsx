@@ -276,7 +276,11 @@ describe('Cloudflare Worker D1 Sync API', () => {
       env,
     );
     expect(healthRes.status).toBe(200);
-    expect(await healthRes.json()).toEqual({ ok: true, d1Bound: true });
+    expect(await healthRes.json()).toEqual({
+      ok: true,
+      d1Bound: true,
+      serverGeminiConfigured: false,
+    });
 
     // 2. Push AJ (default) + Maria (secondary)
     const pushRes = await workerHandler.fetch(

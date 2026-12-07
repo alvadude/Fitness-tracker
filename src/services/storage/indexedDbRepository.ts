@@ -5,6 +5,7 @@ import {
 } from '../../domain/seed';
 import type {
   AppSettings,
+  DailyMetrics,
   FitnessAppState,
   FitnessBackupPayload,
   FoodPreset,
@@ -477,6 +478,16 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
     });
   }
 
+  async saveDailyMetrics(
+    dailyMetrics: Record<string, DailyMetrics>,
+  ): Promise<void> {
+    await this.enqueue(async () => {
+      const state = await this.readStateForMutation();
+      state.dailyMetrics = cloneState(dailyMetrics);
+      await this.writePersistedState(state);
+    });
+  }
+
   async exportBackup(): Promise<FitnessBackupPayload> {
     const state = await this.getState();
     return {
@@ -502,6 +513,9 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
           : {}),
       },
       ...(state.weeklyPlan ? { weeklyPlan: cloneState(state.weeklyPlan) } : {}),
+      ...(state.dailyMetrics
+        ? { dailyMetrics: cloneState(state.dailyMetrics) }
+        : {}),
     };
   }
 
@@ -520,6 +534,9 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
       settings: cloneState(validated.settings),
       ...(validated.weeklyPlan
         ? { weeklyPlan: cloneState(validated.weeklyPlan) }
+        : {}),
+      ...(validated.dailyMetrics
+        ? { dailyMetrics: cloneState(validated.dailyMetrics) }
         : {}),
     };
     return this.enqueue(async () => {
