@@ -280,63 +280,89 @@ export function WorkoutLogger({
             key={exercise.exerciseId}
             className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 space-y-3"
           >
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
+            <div className="space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
                   <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
                     <Dumbbell className="h-3.5 w-3.5" aria-hidden="true" />
                   </span>
-                  <h3 className="min-w-0 text-sm font-semibold text-slate-100">
+                  <h3 className="min-w-0 break-words text-sm font-semibold leading-snug text-slate-100">
                     {exercise.name}
                   </h3>
                 </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label={`Swap exercise ${exercise.name}`}
+                    onClick={() => handleSwapExercise(exerciseIndex)}
+                    className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+                  >
+                    <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete exercise ${exercise.name}`}
+                    onClick={() => handleRemoveExercise(exerciseIndex)}
+                    className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-400 hover:border-rose-500/40 hover:text-rose-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
-                  <span className="rounded-full border border-slate-700/80 bg-slate-800/80 px-2 py-0.5 capitalize text-slate-300">
+                  <span className="whitespace-nowrap rounded-full border border-slate-700/80 bg-slate-800/80 px-2 py-0.5 capitalize text-slate-300">
                     {exercise.equipment}
                   </span>
                   {exercise.sets[0] && (
-                    <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-300">
+                    <span className="whitespace-nowrap rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-300">
                       {exercise.sets.length}×{exercise.sets[0].targetRepsMin}–
                       {exercise.sets[0].targetRepsMax}
                     </span>
                   )}
                   {typeof exercise.suggestedWeightKg === 'number' &&
                     exercise.suggestedWeightKg > 0 && (
-                      <span className="rounded-full border border-cyan-500/30 bg-cyan-500/15 px-2 py-0.5 font-semibold text-cyan-300">
+                      <span className="whitespace-nowrap rounded-full border border-cyan-500/30 bg-cyan-500/15 px-2 py-0.5 font-semibold text-cyan-300">
                         Target: {exercise.suggestedWeightKg} kg
                       </span>
                     )}
-                  <span>
+                  <span className="whitespace-nowrap">
                     {completedSetsCount}/{exercise.sets.length} sets done
                   </span>
                   {previousSets === null && (
-                    <span className="text-slate-500">· No prior log</span>
+                    <span className="whitespace-nowrap text-slate-500">
+                      · No prior log
+                    </span>
                   )}
                 </div>
+
                 {prHint && (
-                  <div className="space-y-1 pt-0.5">
+                  <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
-                        <Trophy className="h-3 w-3" aria-hidden="true" />
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+                        <Trophy className="h-3 w-3 shrink-0" aria-hidden="true" />
                         {prHint.bestWeightKg > 0
                           ? `PR: ${prHint.bestWeightKg} kg × ${prHint.bestWeightReps}`
                           : `PR: ${prHint.bestWeightReps} reps`}
                       </span>
                       {isReadyWithTarget && (
-                        <span className="inline-flex items-center rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                        <span className="inline-flex items-center whitespace-nowrap rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
                           Try {prHint.nextTargetWeightKg} kg ↑
                         </span>
                       )}
                     </div>
                     {isReadyWithTarget && (
-                      <p className="text-[11px] text-emerald-300/90">
+                      <p className="text-[11px] leading-relaxed text-emerald-300/90">
                         {prHint.progressionCue}
                       </p>
                     )}
                   </div>
                 )}
+
                 {exercise.notes && (
-                  <p className="text-[11px] text-cyan-200/90">
+                  <p className="text-xs leading-relaxed text-cyan-200/90">
                     {exercise.notes}
                   </p>
                 )}
@@ -350,7 +376,7 @@ export function WorkoutLogger({
                     onClick={() =>
                       handleFillPreviousSets(exerciseIndex, previousSets)
                     }
-                    className="min-h-[40px] rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-2.5 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/25"
+                    className="min-h-[38px] rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/25"
                   >
                     Fill Prev
                   </button>
@@ -366,7 +392,7 @@ export function WorkoutLogger({
                         [exercise.exerciseId]: !prev[exercise.exerciseId],
                       }))
                     }
-                    className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-800 px-2.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
+                    className="min-h-[38px] rounded-xl border border-slate-700 bg-slate-800 px-3 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-700"
                   >
                     Plates
                   </button>
@@ -375,26 +401,10 @@ export function WorkoutLogger({
                   type="button"
                   onClick={() => onSetCompleted?.(exercise.defaultRestSec)}
                   aria-label={`Start ${formatRestLabel(exercise.defaultRestSec)} rest timer`}
-                  className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 text-xs font-semibold text-amber-300 transition-colors hover:bg-amber-500/20"
+                  className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-semibold text-amber-300 transition-colors hover:bg-amber-500/20"
                 >
-                  <Timer className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Timer className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>Rest {formatRestLabel(exercise.defaultRestSec)}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Swap exercise ${exercise.name}`}
-                  onClick={() => handleSwapExercise(exerciseIndex)}
-                  className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
-                >
-                  <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Delete exercise ${exercise.name}`}
-                  onClick={() => handleRemoveExercise(exerciseIndex)}
-                  className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-400 hover:border-rose-500/40 hover:text-rose-400"
-                >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </div>
             </div>

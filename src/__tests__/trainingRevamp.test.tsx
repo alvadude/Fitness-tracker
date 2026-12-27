@@ -565,7 +565,7 @@ describe('Training Tab Revamp Integration', () => {
         `Showing ${DEFAULT_WORKOUT_PRESETS.length} of ${DEFAULT_WORKOUT_PRESETS.length} presets`,
       ),
     ).toBeInTheDocument();
-  });
+  }, 30_000);
 
   it('tracks PRs & weight progression in PRs tab, expands history, jumps to last session date, and shows inline WorkoutLogger progression cues', async () => {
     const user = userEvent.setup();

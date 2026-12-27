@@ -637,7 +637,7 @@ export function TrainingView() {
           </div>
 
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="min-w-[160px] flex-1 space-y-1.5">
               <h2 className="text-base font-semibold text-slate-100">
                 {session.title}
               </h2>
