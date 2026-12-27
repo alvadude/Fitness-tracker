@@ -2,16 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import {
   BedDouble,
   Calendar,
+  CalendarDays,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   Dumbbell,
+  Layers,
   Moon,
   Plus,
   Sparkles,
+  Trophy,
+  X,
 } from 'lucide-react';
-import { WorkoutComplianceCalendar } from '../../components/WorkoutComplianceCalendar';
 import {
   addDaysIsoDate,
   formatIsoDateLocal,
@@ -24,17 +27,26 @@ import type {
   ExerciseLog,
   IsoDate,
   WorkoutCompletionStatus,
+  WorkoutPreset,
+  WorkoutPresetCategory,
   WorkoutSession,
 } from '../../domain/types';
+import {
+  WORKOUT_FOCUS_SUBTYPES,
+  WORKOUT_PRESET_CATEGORIES,
+} from '../../domain/workoutPresets';
 import { useFitness } from '../../state/FitnessContext';
+import { MonthlyWorkoutList } from './MonthlyWorkoutList';
+import { PresetPickerModal } from './PresetPickerModal';
+import { PrTrackerPanel } from './PrTrackerPanel';
 import {
   RestTimer,
   type RestPresetSec,
   type RestTimerExternalStart,
 } from './RestTimer';
 import { TreadmillLogger } from './TreadmillLogger';
-import { WeeklyPlannerPanel } from './WeeklyPlannerPanel';
 import { WorkoutLogger } from './WorkoutLogger';
+import { WorkoutPresetsPanel } from './WorkoutPresetsPanel';
 
 const HOME_GYM_EQUIPMENT = [
   'Barbell',
@@ -43,6 +55,22 @@ const HOME_GYM_EQUIPMENT = [
   'Squat Rack',
   'Treadmill',
 ] as const;
+
+type TrainingSubTab = 'daily' | 'schedule' | 'presets' | 'prs';
+
+const CATEGORY_BADGE_STYLES: Record<WorkoutPresetCategory, string> = {
+  upper_body: 'border-cyan-500/40 bg-cyan-500/15 text-cyan-300',
+  lower_body: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
+  accessories: 'border-violet-500/40 bg-violet-500/15 text-violet-300',
+};
+
+const CATEGORY_LABEL_MAP = new Map(
+  WORKOUT_PRESET_CATEGORIES.map((c) => [c.id, c.label]),
+);
+
+const FOCUS_META_MAP = new Map(
+  WORKOUT_FOCUS_SUBTYPES.map((f) => [f.id, f]),
+);
 
 export function TrainingView() {
   const {
@@ -53,9 +81,18 @@ export function TrainingView() {
     saveWorkout,
     logCardioForDate,
     setDailyPlanStatus,
+    applyPresetToDate,
   } = useFitness();
 
-  const [subTab, setSubTab] = useState<'daily' | 'planner'>('daily');
+  const [subTab, setSubTab] = useState<TrainingSubTab>('daily');
+  const [pickerTarget, setPickerTarget] = useState<{
+    date: IsoDate;
+    source: 'daily' | 'schedule';
+  } | null>(null);
+  const [scheduleNotice, setScheduleNotice] = useState<{
+    date: IsoDate;
+    presetName: string;
+  } | null>(null);
 
   const storedSession = state.workouts.find((w) => w.date === selectedDate);
   const baseSession = storedSession ?? getOrCreateWorkoutForDate(selectedDate);
@@ -66,7 +103,6 @@ export function TrainingView() {
   const isRestOrRecoveryDay = plannedDayForSelectedDate
     ? plannedDayForSelectedDate.isRestDay
     : isWorkday(dayType);
-  const workday = isRestOrRecoveryDay;
   const equipmentChips =
     state.weeklyPlan &&
     state.settings.availableEquipment &&
@@ -86,6 +122,11 @@ export function TrainingView() {
     hasPendingForSelectedDate && latestByDateRef.current.has(selectedDate)
       ? latestByDateRef.current.get(selectedDate)!
       : baseSession;
+
+  const workday =
+    !session.presetId &&
+    session.exercises.length === 0 &&
+    isRestOrRecoveryDay;
 
   const latestSessionRef = useRef<WorkoutSession>(session);
   const lastSyncedSleepRef = useRef<{
@@ -256,7 +297,7 @@ export function TrainingView() {
   const currentDailyStatus: WorkoutCompletionStatus =
     explicitDailyStatus ?? 'not_completed';
   const isRestDayCompliedByDefault =
-    isRestOrRecoveryDay && explicitDailyStatus === undefined;
+    workday && explicitDailyStatus === undefined;
 
   const persistSleepValue = (raw: string) => {
     const trimmed = raw.trim();
@@ -337,6 +378,30 @@ export function TrainingView() {
     });
   };
 
+  const handleSelectPreset = async (preset: WorkoutPreset): Promise<void> => {
+    if (!pickerTarget) return;
+    const { date: targetDate, source } = pickerTarget;
+    incrementPendingForDate(targetDate);
+
+    try {
+      await enqueueQueuedOp(async () => {
+        const updated = await applyPresetToDate(targetDate, preset.id);
+        latestByDateRef.current.set(targetDate, updated);
+        if (selectedDateRef.current === targetDate) {
+          latestSessionRef.current = updated;
+        }
+      });
+
+      if (source === 'schedule') {
+        setScheduleNotice({ date: targetDate, presetName: preset.name });
+      } else {
+        setScheduleNotice(null);
+      }
+    } finally {
+      decrementPendingForDate(targetDate);
+    }
+  };
+
   const handleStartRestTimer = (durationSec: RestPresetSec) => {
     timerKeyRef.current += 1;
     setTimerTrigger({
@@ -362,10 +427,17 @@ export function TrainingView() {
           className: 'border-slate-700 bg-slate-800/80 text-slate-300',
         };
 
+  const activeCategoryLabel = session.presetCategory
+    ? CATEGORY_LABEL_MAP.get(session.presetCategory) ?? session.presetCategory
+    : null;
+  const activeFocusMeta = session.presetFocus
+    ? FOCUS_META_MAP.get(session.presetFocus)
+    : undefined;
+
   return (
     <section className="space-y-4">
       <div
-        className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/80 p-1.5"
+        className="grid grid-cols-4 gap-1 rounded-2xl border border-slate-800 bg-slate-900/80 p-1.5"
         role="tablist"
         aria-label="Training view sections"
       >
@@ -374,33 +446,129 @@ export function TrainingView() {
           role="tab"
           aria-selected={subTab === 'daily'}
           onClick={() => setSubTab('daily')}
-          className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors ${
+          className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-1.5 text-[11px] font-semibold transition-colors ${
             subTab === 'daily'
               ? 'bg-emerald-500 text-slate-950'
               : 'text-slate-300 hover:bg-slate-800'
           }`}
         >
-          <Dumbbell className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Daily Log</span>
+          <Dumbbell className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Daily</span>
         </button>
         <button
           type="button"
           role="tab"
-          aria-selected={subTab === 'planner'}
-          onClick={() => setSubTab('planner')}
-          className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors ${
-            subTab === 'planner'
+          aria-selected={subTab === 'schedule'}
+          onClick={() => setSubTab('schedule')}
+          className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-1.5 text-[11px] font-semibold transition-colors ${
+            subTab === 'schedule'
               ? 'bg-cyan-500 text-slate-950'
               : 'text-slate-300 hover:bg-slate-800'
           }`}
         >
-          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>AI Weekly Plan</span>
+          <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Schedule</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'presets'}
+          onClick={() => setSubTab('presets')}
+          className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-1.5 text-[11px] font-semibold transition-colors ${
+            subTab === 'presets'
+              ? 'bg-violet-500 text-slate-950'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Presets</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'prs'}
+          onClick={() => setSubTab('prs')}
+          className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-1.5 text-[11px] font-semibold transition-colors ${
+            subTab === 'prs'
+              ? 'bg-amber-400 text-slate-950'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <Trophy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>PRs</span>
         </button>
       </div>
 
-      {subTab === 'planner' ? (
-        <WeeklyPlannerPanel onJumpToDailyLog={() => setSubTab('daily')} />
+      {subTab === 'schedule' ? (
+        <div className="space-y-3">
+          {scheduleNotice && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <CheckCircle2
+                  className="h-4 w-4 shrink-0 text-emerald-400"
+                  aria-hidden="true"
+                />
+                <span className="min-w-0 break-words font-medium">
+                  Scheduled {scheduleNotice.presetName} for{' '}
+                  {scheduleNotice.date}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetDate = scheduleNotice.date;
+                    setScheduleNotice(null);
+                    setSelectedDate(targetDate);
+                    setSubTab('daily');
+                  }}
+                  className="inline-flex min-h-[34px] items-center justify-center rounded-lg bg-emerald-500 px-2.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-emerald-400"
+                >
+                  Open Log
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScheduleNotice(null)}
+                  aria-label="Dismiss scheduled workout notice"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-emerald-300/80 transition-colors hover:bg-emerald-500/20 hover:text-emerald-100"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          <MonthlyWorkoutList
+            activeDate={selectedDate}
+            onSelectDate={setSelectedDate}
+            onOpenPresetPicker={(date) =>
+              setPickerTarget({ date, source: 'schedule' })
+            }
+            onOpenDailyLog={(date) => {
+              setSelectedDate(date);
+              setSubTab('daily');
+            }}
+          />
+        </div>
+      ) : subTab === 'presets' ? (
+        <WorkoutPresetsPanel
+          selectedDate={selectedDate}
+          onAppliedPreset={(date) => {
+            setSelectedDate(date);
+            setSubTab('daily');
+          }}
+        />
+      ) : subTab === 'prs' ? (
+        <PrTrackerPanel
+          referenceDate={selectedDate}
+          onSelectDate={(date) => {
+            setSelectedDate(date);
+            setSubTab('daily');
+          }}
+        />
       ) : (
         <>
           <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 space-y-3">
@@ -458,38 +626,63 @@ export function TrainingView() {
               }`}
             >
               {workday
-                ? plannedDayForSelectedDate
-                  ? 'AI Plan · Rest & Recovery (Complied)'
-                  : 'Workday · Active Recovery'
-                : plannedDayForSelectedDate
-                  ? 'AI Weekly Plan · Active Workout'
+                ? isWorkday(dayType)
+                  ? 'Workday · Active Recovery'
+                  : 'Rest & Recovery'
+                : session.presetId
+                  ? 'Preset Workout'
                   : 'Off Day · Training Split'}
             </span>
             <span className="text-xs text-slate-400">{selectedDate}</span>
           </div>
 
-          <h2 className="text-base font-semibold text-slate-100">
-            {session.title}
-          </h2>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <h2 className="text-base font-semibold text-slate-100">
+                {session.title}
+              </h2>
 
-          {plannedDayForSelectedDate && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs">
-              <div className="min-w-0 flex-1 text-cyan-200">
-                <span className="font-semibold">AI Plan Active:</span>{' '}
-                {plannedDayForSelectedDate.focus}
-                {plannedDayForSelectedDate.cardioNote
-                  ? ` · ${plannedDayForSelectedDate.cardioNote}`
-                  : ''}
-              </div>
-              <button
-                type="button"
-                onClick={() => setSubTab('planner')}
-                className="shrink-0 font-semibold text-cyan-300 underline underline-offset-2"
-              >
-                Edit Plan
-              </button>
+              {(activeCategoryLabel || session.presetFocus) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {session.presetCategory && activeCategoryLabel && (
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${CATEGORY_BADGE_STYLES[session.presetCategory]}`}
+                    >
+                      {activeCategoryLabel}
+                    </span>
+                  )}
+                  {session.presetFocus && (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                        activeFocusMeta?.isSuggested
+                          ? 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                          : 'border-slate-700 bg-slate-800/80 text-slate-200'
+                      }`}
+                    >
+                      {activeFocusMeta?.isSuggested && (
+                        <Sparkles
+                          className="h-3 w-3 text-amber-300"
+                          aria-hidden="true"
+                        />
+                      )}
+                      {activeFocusMeta?.label ?? session.presetFocus}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
-          )}
+
+            <button
+              type="button"
+              onClick={() =>
+                setPickerTarget({ date: selectedDate, source: 'daily' })
+              }
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/25"
+            >
+              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{session.presetId ? 'Change Preset' : 'Pick Preset'}</span>
+            </button>
+          </div>
 
           {isRestDayCompliedByDefault && (
             <div className="rounded-xl border border-teal-500/35 bg-teal-500/10 px-3 py-1.5 text-[11px] font-medium text-teal-300">
@@ -643,19 +836,6 @@ export function TrainingView() {
             </form>
           </div>
 
-          {session.exercises.length > 0 && (
-            <>
-              <RestTimer externalStart={timerTrigger} />
-              <WorkoutLogger
-                exercises={session.exercises}
-                selectedDate={selectedDate}
-                workouts={state.workouts}
-                onSaveExercises={handleSaveExercises}
-                onSetCompleted={handleStartRestTimer}
-              />
-            </>
-          )}
-
           <TreadmillLogger
             date={selectedDate}
             dayType={dayType}
@@ -673,7 +853,9 @@ export function TrainingView() {
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
               <Dumbbell className="h-4 w-4 text-emerald-400" aria-hidden="true" />
               <span>
-                {state.weeklyPlan
+                {state.weeklyPlan &&
+                state.settings.availableEquipment &&
+                state.settings.availableEquipment.length > 0
                   ? 'Available Equipment'
                   : 'Home Gym Equipment'}
               </span>
@@ -845,13 +1027,19 @@ export function TrainingView() {
           {session.completed ? 'Workout Completed' : 'Complete Workout'}
         </span>
       </button>
-
-      <WorkoutComplianceCalendar
-        activeDate={selectedDate}
-        onSelectDate={(date) => setSelectedDate(date)}
-      />
         </>
       )}
+
+      <PresetPickerModal
+        isOpen={pickerTarget !== null}
+        targetDate={pickerTarget?.date ?? selectedDate}
+        onClose={() => setPickerTarget(null)}
+        onSelectPreset={handleSelectPreset}
+        onCreateCustomPreset={() => {
+          setPickerTarget(null);
+          setSubTab('presets');
+        }}
+      />
     </section>
   );
 }

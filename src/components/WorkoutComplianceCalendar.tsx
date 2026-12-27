@@ -157,8 +157,8 @@ export function WorkoutComplianceCalendar({
             <h2 className="text-sm font-semibold text-slate-100">{title}</h2>
             <p className="text-[11px] text-slate-400">
               {state.weeklyPlan
-                ? 'Synced with your AI Weekly Plan · Rest days complied'
-                : 'Default split · Rest days complied by default'}
+                ? 'Synced with your workout schedule · Rest days complied'
+                : 'Workout schedule · Rest days complied by default'}
             </p>
           </div>
         </div>

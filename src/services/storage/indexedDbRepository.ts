@@ -14,6 +14,7 @@ import type {
   UserProfile,
   WeeklyWorkoutPlan,
   WeighInEntry,
+  WorkoutPreset,
   WorkoutSession,
 } from '../../domain/types';
 import {
@@ -478,6 +479,14 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
     });
   }
 
+  async saveWorkoutPresets(presets: WorkoutPreset[]): Promise<void> {
+    await this.enqueue(async () => {
+      const state = await this.readStateForMutation();
+      state.workoutPresets = cloneState(presets);
+      await this.writePersistedState(state);
+    });
+  }
+
   async saveDailyMetrics(
     dailyMetrics: Record<string, DailyMetrics>,
   ): Promise<void> {
@@ -513,6 +522,9 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
           : {}),
       },
       ...(state.weeklyPlan ? { weeklyPlan: cloneState(state.weeklyPlan) } : {}),
+      ...(state.workoutPresets !== undefined
+        ? { workoutPresets: cloneState(state.workoutPresets) }
+        : {}),
       ...(state.dailyMetrics
         ? { dailyMetrics: cloneState(state.dailyMetrics) }
         : {}),
@@ -534,6 +546,9 @@ export class IndexedDbRepository implements FitnessStorageAdapter {
       settings: cloneState(validated.settings),
       ...(validated.weeklyPlan
         ? { weeklyPlan: cloneState(validated.weeklyPlan) }
+        : {}),
+      ...(validated.workoutPresets !== undefined
+        ? { workoutPresets: cloneState(validated.workoutPresets) }
         : {}),
       ...(validated.dailyMetrics
         ? { dailyMetrics: cloneState(validated.dailyMetrics) }

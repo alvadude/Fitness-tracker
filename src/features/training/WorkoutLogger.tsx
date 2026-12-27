@@ -7,7 +7,9 @@ import {
   Plus,
   Timer,
   Trash2,
+  Trophy,
 } from 'lucide-react';
+import { getExerciseProgressionHint } from '../../domain/prTracker';
 import { getPreviousExercisePerformance } from '../../domain/training';
 import type {
   ExerciseLog,
@@ -246,6 +248,11 @@ export function WorkoutLogger({
           selectedDate,
           workouts,
         );
+        const prHint = getExerciseProgressionHint(
+          exercise.exerciseId,
+          selectedDate,
+          workouts,
+        );
         const priorBestWeightKg = workouts
           .filter((w) => w.date < selectedDate)
           .flatMap((w) => w.exercises)
@@ -263,6 +270,10 @@ export function WorkoutLogger({
           exercise.suggestedWeightKg ??
           60;
         const plateCalcOpen = Boolean(plateCalcOpenById[exercise.exerciseId]);
+        const isReadyWithTarget =
+          prHint !== null &&
+          prHint.progressionStatus === 'ready_to_progress' &&
+          prHint.nextTargetWeightKg !== null;
 
         return (
           <article
@@ -302,6 +313,28 @@ export function WorkoutLogger({
                     <span className="text-slate-500">· No prior log</span>
                   )}
                 </div>
+                {prHint && (
+                  <div className="space-y-1 pt-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                        <Trophy className="h-3 w-3" aria-hidden="true" />
+                        {prHint.bestWeightKg > 0
+                          ? `PR: ${prHint.bestWeightKg} kg × ${prHint.bestWeightReps}`
+                          : `PR: ${prHint.bestWeightReps} reps`}
+                      </span>
+                      {isReadyWithTarget && (
+                        <span className="inline-flex items-center rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                          Try {prHint.nextTargetWeightKg} kg ↑
+                        </span>
+                      )}
+                    </div>
+                    {isReadyWithTarget && (
+                      <p className="text-[11px] text-emerald-300/90">
+                        {prHint.progressionCue}
+                      </p>
+                    )}
+                  </div>
+                )}
                 {exercise.notes && (
                   <p className="text-[11px] text-cyan-200/90">
                     {exercise.notes}

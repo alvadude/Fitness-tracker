@@ -160,11 +160,49 @@ export interface WeeklyWorkoutPlan {
   dailyStatusByDate: Record<IsoDate, WorkoutCompletionStatus>;
 }
 
+export type WorkoutPresetCategory =
+  | 'upper_body'
+  | 'lower_body'
+  | 'accessories';
+
+export type WorkoutFocusSubtype =
+  | 'muscle_building'
+  | 'functional'
+  | 'strength_power'
+  | 'endurance_conditioning'
+  | 'mobility_recovery';
+
+export interface WorkoutPresetExercise {
+  exerciseId: string;
+  name: string;
+  equipment: 'barbell' | 'dumbbell' | 'bodyweight';
+  sets: number;
+  targetRepsMin: number;
+  targetRepsMax: number;
+  defaultRestSec: 90 | 120 | 180;
+  notes?: string;
+}
+
+export interface WorkoutPreset {
+  id: string;
+  name: string;
+  category: WorkoutPresetCategory;
+  focus: WorkoutFocusSubtype;
+  description?: string;
+  estimatedDurationMin: number;
+  exercises: WorkoutPresetExercise[];
+  isBuiltIn?: boolean;
+  updatedAt?: IsoTimestamp;
+}
+
 export interface WorkoutSession {
   id: string;
   date: IsoDate;
   dayType: WorkoutDayType;
   title: string;
+  presetId?: string;
+  presetCategory?: WorkoutPresetCategory;
+  presetFocus?: WorkoutFocusSubtype;
   exercises: ExerciseLog[];
   cardio: CardioLog[];
   completed: boolean;
@@ -220,6 +258,7 @@ export interface FitnessAppState {
   weighIns: WeighInEntry[];
   settings: AppSettings;
   weeklyPlan?: WeeklyWorkoutPlan;
+  workoutPresets?: WorkoutPreset[];
   dailyMetrics?: Record<IsoDate, DailyMetrics>;
 }
 
@@ -235,6 +274,7 @@ export interface FitnessBackupPayload {
   weighIns: WeighInEntry[];
   settings: AppSettings;
   weeklyPlan?: WeeklyWorkoutPlan;
+  workoutPresets?: WorkoutPreset[];
   dailyMetrics?: Record<IsoDate, DailyMetrics>;
 }
 

@@ -8,6 +8,7 @@ import type {
   ProfileSummary,
   WeeklyWorkoutPlan,
   WeighInEntry,
+  WorkoutPreset,
   WorkoutSession,
 } from '../../domain/types';
 import {
@@ -163,7 +164,12 @@ export function isSeedWeighIn(w: WeighInEntry): boolean {
 }
 
 export function isUnmodifiedInitialState(state: FitnessAppState): boolean {
-  if (state.seedRemoved || (state.stateRevision ?? 0) > 1 || state.weeklyPlan) {
+  if (
+    state.seedRemoved ||
+    (state.stateRevision ?? 0) > 1 ||
+    state.weeklyPlan ||
+    state.workoutPresets !== undefined
+  ) {
     return false;
   }
   const hasUserMeals = state.meals.some((m) => !isSeedMeal(m));
@@ -199,6 +205,9 @@ function backupToAppState(
     weighIns: backup.weighIns,
     settings: backup.settings,
     ...(backup.weeklyPlan ? { weeklyPlan: backup.weeklyPlan } : {}),
+    ...(backup.workoutPresets !== undefined
+      ? { workoutPresets: backup.workoutPresets }
+      : {}),
     ...(backup.dailyMetrics ? { dailyMetrics: backup.dailyMetrics } : {}),
   };
 }
@@ -289,6 +298,38 @@ function unionPresets(
   }
   for (const p of localPresets) {
     byId.set(p.id, p);
+  }
+  return Array.from(byId.values());
+}
+
+function unionWorkoutPresets(
+  localPresets: readonly WorkoutPreset[] | undefined,
+  cloudPresets: readonly WorkoutPreset[] | undefined,
+): WorkoutPreset[] | undefined {
+  if (localPresets === undefined && cloudPresets === undefined) {
+    return undefined;
+  }
+  if (localPresets === undefined) {
+    return cloudPresets ? [...cloudPresets] : undefined;
+  }
+  if (cloudPresets === undefined) {
+    return [...localPresets];
+  }
+  const byId = new Map<string, WorkoutPreset>();
+  for (const p of cloudPresets) {
+    byId.set(p.id, p);
+  }
+  for (const p of localPresets) {
+    const existing = byId.get(p.id);
+    if (!existing) {
+      byId.set(p.id, p);
+    } else {
+      const localTs = p.updatedAt ?? '';
+      const cloudTs = existing.updatedAt ?? '';
+      if (!cloudTs || (localTs && localTs >= cloudTs)) {
+        byId.set(p.id, p);
+      }
+    }
   }
   return Array.from(byId.values());
 }
@@ -419,6 +460,10 @@ export function mergeCloudAndLocalBackup(
     localState.dailyMetrics,
     cloudBackup.dailyMetrics,
   );
+  const mergedWorkoutPresets = unionWorkoutPresets(
+    localState.workoutPresets,
+    cloudBackup.workoutPresets,
+  );
   const targetRevision = Math.max(localRev, cloudRevision) + 1;
   const nextState: FitnessAppState = {
     initialized: true,
@@ -440,6 +485,9 @@ export function mergeCloudAndLocalBackup(
       : mergedWeighIns,
     settings: primary.settings,
     ...(mergedPlan ? { weeklyPlan: mergedPlan } : {}),
+    ...(mergedWorkoutPresets !== undefined
+      ? { workoutPresets: mergedWorkoutPresets }
+      : {}),
     ...(mergedMetrics ? { dailyMetrics: mergedMetrics } : {}),
   };
 
@@ -572,6 +620,9 @@ export async function syncAllProfilesWithCloud(options: {
           settings: mergeResult.nextState.settings,
           ...(mergeResult.nextState.weeklyPlan
             ? { weeklyPlan: mergeResult.nextState.weeklyPlan }
+            : {}),
+          ...(mergeResult.nextState.workoutPresets !== undefined
+            ? { workoutPresets: mergeResult.nextState.workoutPresets }
             : {}),
           ...(mergeResult.nextState.dailyMetrics
             ? { dailyMetrics: mergeResult.nextState.dailyMetrics }

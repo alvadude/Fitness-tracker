@@ -16,6 +16,10 @@ import type {
   WeeklyWorkoutPlan,
   WeighInEntry,
   WorkoutCompletionStatus,
+  WorkoutFocusSubtype,
+  WorkoutPreset,
+  WorkoutPresetCategory,
+  WorkoutPresetExercise,
   WorkoutSession,
 } from '../../domain/types';
 
@@ -32,6 +36,7 @@ export interface FitnessStorageAdapter {
   deleteWeighIn(weighInId: string): Promise<void>;
   saveSettings(settings: AppSettings): Promise<void>;
   saveWeeklyPlan?(plan: WeeklyWorkoutPlan | undefined): Promise<void>;
+  saveWorkoutPresets?(presets: WorkoutPreset[]): Promise<void>;
   saveDailyMetrics?(dailyMetrics: Record<string, DailyMetrics>): Promise<void>;
   saveSyncedState?(
     state: FitnessAppState,
@@ -100,6 +105,26 @@ function assertNonEmptyString(value: unknown, fieldName: string): string {
     );
   }
   return value;
+}
+
+function isWorkoutPresetCategory(
+  value: unknown,
+): value is WorkoutPresetCategory {
+  return (
+    value === 'upper_body' ||
+    value === 'lower_body' ||
+    value === 'accessories'
+  );
+}
+
+function isWorkoutFocusSubtype(value: unknown): value is WorkoutFocusSubtype {
+  return (
+    value === 'muscle_building' ||
+    value === 'functional' ||
+    value === 'strength_power' ||
+    value === 'endurance_conditioning' ||
+    value === 'mobility_recovery'
+  );
 }
 
 export function validateBackupPayload(raw: unknown): FitnessBackupPayload {
@@ -507,6 +532,15 @@ export function validateBackupPayload(raw: unknown): FitnessBackupPayload {
       date: assertIsoDate(item.date, `workouts[${idx}].date`),
       dayType,
       title: assertNonEmptyString(item.title, `workouts[${idx}].title`),
+      ...(typeof item.presetId === 'string' && item.presetId.trim().length > 0
+        ? { presetId: item.presetId.trim() }
+        : {}),
+      ...(isWorkoutPresetCategory(item.presetCategory)
+        ? { presetCategory: item.presetCategory }
+        : {}),
+      ...(isWorkoutFocusSubtype(item.presetFocus)
+        ? { presetFocus: item.presetFocus }
+        : {}),
       exercises,
       cardio,
       completed: Boolean(item.completed),
@@ -677,6 +711,120 @@ export function validateBackupPayload(raw: unknown): FitnessBackupPayload {
     }
   }
 
+  let workoutPresets: WorkoutPreset[] | undefined;
+  if (raw.workoutPresets !== undefined) {
+    if (!Array.isArray(raw.workoutPresets)) {
+      throw new Error('Invalid backup: "workoutPresets" must be an array.');
+    }
+    workoutPresets = raw.workoutPresets.map((item, idx) => {
+      if (!isRecord(item)) {
+        throw new Error(
+          `Invalid backup: workoutPresets[${idx}] must be an object.`,
+        );
+      }
+      if (!isWorkoutPresetCategory(item.category)) {
+        throw new Error(
+          `Invalid backup: workoutPresets[${idx}].category is invalid.`,
+        );
+      }
+      if (!isWorkoutFocusSubtype(item.focus)) {
+        throw new Error(
+          `Invalid backup: workoutPresets[${idx}].focus is invalid.`,
+        );
+      }
+      if (!Array.isArray(item.exercises)) {
+        throw new Error(
+          `Invalid backup: workoutPresets[${idx}].exercises must be an array.`,
+        );
+      }
+
+      const exercises: WorkoutPresetExercise[] = item.exercises.map(
+        (ex, exIdx) => {
+          if (!isRecord(ex)) {
+            throw new Error(
+              `Invalid backup: workoutPresets[${idx}].exercises[${exIdx}] must be an object.`,
+            );
+          }
+          const name = assertNonEmptyString(
+            ex.name,
+            `workoutPresets[${idx}].exercises[${exIdx}].name`,
+          );
+          const exerciseId =
+            typeof ex.exerciseId === 'string' && ex.exerciseId.trim().length > 0
+              ? ex.exerciseId.trim()
+              : name
+                  .trim()
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, '_')
+                  .replace(/^_+|_+$/g, '') || `preset_ex_${exIdx + 1}`;
+          const targetRepsMin =
+            typeof ex.targetRepsMin === 'number' &&
+            Number.isFinite(ex.targetRepsMin) &&
+            ex.targetRepsMin >= 0
+              ? Math.round(ex.targetRepsMin)
+              : 8;
+          const targetRepsMax =
+            typeof ex.targetRepsMax === 'number' &&
+            Number.isFinite(ex.targetRepsMax) &&
+            ex.targetRepsMax >= targetRepsMin
+              ? Math.round(ex.targetRepsMax)
+              : Math.max(targetRepsMin, 12);
+          return {
+            exerciseId,
+            name,
+            equipment:
+              ex.equipment === 'barbell' ||
+              ex.equipment === 'dumbbell' ||
+              ex.equipment === 'bodyweight'
+                ? ex.equipment
+                : 'dumbbell',
+            sets:
+              typeof ex.sets === 'number' &&
+              Number.isFinite(ex.sets) &&
+              ex.sets >= 1
+                ? Math.round(ex.sets)
+                : 3,
+            targetRepsMin,
+            targetRepsMax,
+            defaultRestSec:
+              ex.defaultRestSec === 90 ||
+              ex.defaultRestSec === 120 ||
+              ex.defaultRestSec === 180
+                ? ex.defaultRestSec
+                : 90,
+            ...(typeof ex.notes === 'string' && ex.notes.trim().length > 0
+              ? { notes: ex.notes.trim() }
+              : {}),
+          };
+        },
+      );
+
+      return {
+        id: assertNonEmptyString(item.id, `workoutPresets[${idx}].id`),
+        name: assertNonEmptyString(item.name, `workoutPresets[${idx}].name`),
+        category: item.category,
+        focus: item.focus,
+        ...(typeof item.description === 'string' &&
+        item.description.trim().length > 0
+          ? { description: item.description.trim() }
+          : {}),
+        estimatedDurationMin:
+          typeof item.estimatedDurationMin === 'number' &&
+          Number.isFinite(item.estimatedDurationMin) &&
+          item.estimatedDurationMin >= 0
+            ? Math.round(item.estimatedDurationMin)
+            : 40,
+        exercises,
+        ...(item.isBuiltIn !== undefined
+          ? { isBuiltIn: Boolean(item.isBuiltIn) }
+          : {}),
+        ...(typeof item.updatedAt === 'string' && item.updatedAt.trim().length > 0
+          ? { updatedAt: item.updatedAt }
+          : {}),
+      };
+    });
+  }
+
   let dailyMetrics: Record<string, DailyMetrics> | undefined;
   if (isRecord(raw.dailyMetrics)) {
     const validatedMetrics: Record<string, DailyMetrics> = {};
@@ -716,6 +864,7 @@ export function validateBackupPayload(raw: unknown): FitnessBackupPayload {
     weighIns,
     settings,
     ...(weeklyPlan ? { weeklyPlan } : {}),
+    ...(workoutPresets !== undefined ? { workoutPresets } : {}),
     ...(dailyMetrics ? { dailyMetrics } : {}),
   };
 }
