@@ -1,15 +1,30 @@
-import { AlertTriangle, Coffee, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { AlertTriangle, Coffee, Plus, Scale, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Modal } from '../../components/Modal';
+import {
+  DEFAULT_MEASURABLE_FOODS,
+  MEASURABLE_FOOD_CATEGORIES,
+  calculateMacrosForWeight,
+  formatAmountLabel,
+  formatMeasuredFoodMealName,
+  presetToMeasurableFoodItem,
+  type MeasurableFoodCategory,
+  type MeasurableFoodItem,
+} from '../../domain/measurableFoods';
 import { shouldWarnCaffeine } from '../../domain/nutrition';
-import type { FoodPreset, IsoDate, MealEntry } from '../../domain/types';
+import type {
+  FoodMeasurementUnit,
+  FoodPreset,
+  IsoDate,
+  MealEntry,
+} from '../../domain/types';
 import { useFitness } from '../../state/FitnessContext';
 
 export interface QuickAddSheetProps {
   isOpen: boolean;
   onClose: () => void;
   selectedDate: IsoDate;
-  initialMode?: 'presets' | 'manual' | 'edit';
+  initialMode?: 'presets' | 'measurable' | 'manual' | 'edit';
   editingMeal?: MealEntry | null;
   defaultTime?: string;
 }
@@ -51,8 +66,14 @@ export function QuickAddSheet({
   const { state, addMeal, updateMeal, addPreset, deletePreset } = useFitness();
 
   const isEditMode = initialMode === 'edit' && editingMeal !== null;
-  const [activeMode, setActiveMode] = useState<'presets' | 'manual'>(
-    initialMode === 'manual' || isEditMode ? 'manual' : 'presets',
+  const [activeMode, setActiveMode] = useState<
+    'presets' | 'measurable' | 'manual'
+  >(
+    initialMode === 'manual' || isEditMode
+      ? 'manual'
+      : initialMode === 'measurable'
+        ? 'measurable'
+        : 'presets',
   );
   const [time, setTime] = useState<string>(
     editingMeal?.time ?? defaultTime ?? getCurrentHHmm(),
@@ -90,6 +111,26 @@ export function QuickAddSheet({
     'all' | 'protein' | 'carb' | 'drink' | 'custom'
   >('all');
 
+  // Measurable (By Weight) state
+  const [measurableQuery, setMeasurableQuery] = useState('');
+  const [measurableCategory, setMeasurableCategory] = useState<
+    'all' | MeasurableFoodCategory
+  >('all');
+  const [selectedMeasurableId, setSelectedMeasurableId] = useState<string>(
+    DEFAULT_MEASURABLE_FOODS[0]?.id ?? '',
+  );
+  const [weightInput, setWeightInput] = useState<string>(
+    String(DEFAULT_MEASURABLE_FOODS[0]?.defaultAmount ?? 100),
+  );
+  const [showNewMeasurableForm, setShowNewMeasurableForm] = useState(false);
+  const [newMeasName, setNewMeasName] = useState('');
+  const [newMeasUnit, setNewMeasUnit] = useState<FoodMeasurementUnit>('g');
+  const [newMeasRefAmount, setNewMeasRefAmount] = useState('100');
+  const [newMeasCalories, setNewMeasCalories] = useState('');
+  const [newMeasProtein, setNewMeasProtein] = useState('');
+  const [newMeasCarbs, setNewMeasCarbs] = useState('');
+  const [newMeasFat, setNewMeasFat] = useState('');
+
   useEffect(() => {
     if (!isOpen) return;
     setFormError(null);
@@ -106,6 +147,18 @@ export function QuickAddSheet({
     setShowComboForm(false);
     setPresetQuery('');
     setPresetCategoryFilter('all');
+    setMeasurableQuery('');
+    setMeasurableCategory('all');
+    setSelectedMeasurableId(DEFAULT_MEASURABLE_FOODS[0]?.id ?? '');
+    setWeightInput(String(DEFAULT_MEASURABLE_FOODS[0]?.defaultAmount ?? 100));
+    setShowNewMeasurableForm(false);
+    setNewMeasName('');
+    setNewMeasUnit('g');
+    setNewMeasRefAmount('100');
+    setNewMeasCalories('');
+    setNewMeasProtein('');
+    setNewMeasCarbs('');
+    setNewMeasFat('');
 
     if (initialMode === 'edit' && editingMeal) {
       setActiveMode('manual');
@@ -120,7 +173,13 @@ export function QuickAddSheet({
       setSaveAsPreset(false);
       setServingLabel('1 serving');
     } else {
-      setActiveMode(initialMode === 'manual' ? 'manual' : 'presets');
+      setActiveMode(
+        initialMode === 'manual'
+          ? 'manual'
+          : initialMode === 'measurable'
+            ? 'measurable'
+            : 'presets',
+      );
       setTime(defaultTime ?? getCurrentHHmm());
       setName('');
       setCalories('');
@@ -133,6 +192,49 @@ export function QuickAddSheet({
       setServingLabel('1 serving');
     }
   }, [isOpen, initialMode, editingMeal, defaultTime]);
+
+  const allMeasurableFoods = useMemo<MeasurableFoodItem[]>(() => {
+    const customMeasurable = state.presets
+      .map(presetToMeasurableFoodItem)
+      .filter((item): item is MeasurableFoodItem => item !== null);
+    return [...customMeasurable, ...DEFAULT_MEASURABLE_FOODS];
+  }, [state.presets]);
+
+  const filteredMeasurableFoods = useMemo(() => {
+    const q = measurableQuery.trim().toLowerCase();
+    return allMeasurableFoods.filter((food) => {
+      if (
+        measurableCategory !== 'all' &&
+        food.category !== measurableCategory
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return food.name.toLowerCase().includes(q);
+    });
+  }, [allMeasurableFoods, measurableCategory, measurableQuery]);
+
+  const selectedMeasurableFood = useMemo<MeasurableFoodItem | null>(() => {
+    return (
+      allMeasurableFoods.find((f) => f.id === selectedMeasurableId) ??
+      filteredMeasurableFoods[0] ??
+      allMeasurableFoods[0] ??
+      null
+    );
+  }, [allMeasurableFoods, filteredMeasurableFoods, selectedMeasurableId]);
+
+  const parsedWeightAmount = Number(weightInput);
+  const validWeightAmount =
+    Number.isFinite(parsedWeightAmount) && parsedWeightAmount > 0
+      ? parsedWeightAmount
+      : 0;
+
+  const calculatedMeasuredMacros = useMemo(() => {
+    if (!selectedMeasurableFood || validWeightAmount <= 0) {
+      return { calories: 0, proteinG: 0, carbsG: 0, fatG: 0 };
+    }
+    return calculateMacrosForWeight(selectedMeasurableFood, validWeightAmount);
+  }, [selectedMeasurableFood, validWeightAmount]);
 
   const cutoffHour = state.profile.caffeineCutoffHour;
   const cutoffLabel = formatCutoffLabel(cutoffHour);
@@ -393,20 +495,133 @@ export function QuickAddSheet({
     }
   }
 
+  function handleSelectMeasurableFood(food: MeasurableFoodItem) {
+    setSelectedMeasurableId(food.id);
+    setWeightInput(String(food.defaultAmount));
+    setFormError(null);
+  }
+
+  async function handleLogMeasuredFood(e: FormEvent) {
+    e.preventDefault();
+    setFormError(null);
+    if (!selectedMeasurableFood) {
+      setFormError('Select a food first.');
+      return;
+    }
+    if (validWeightAmount <= 0) {
+      setFormError(`Enter a valid weight greater than 0 ${selectedMeasurableFood.unit}.`);
+      return;
+    }
+
+    const validTime = /^\d{2}:\d{2}$/.test(time) ? time : getCurrentHHmm();
+    const mealData: Omit<MealEntry, 'id' | 'createdAt'> = {
+      date: selectedDate,
+      time: validTime,
+      name: formatMeasuredFoodMealName(
+        selectedMeasurableFood.name,
+        validWeightAmount,
+        selectedMeasurableFood.unit,
+      ),
+      calories: calculatedMeasuredMacros.calories,
+      proteinG: calculatedMeasuredMacros.proteinG,
+      carbsG: calculatedMeasuredMacros.carbsG,
+      fatG: calculatedMeasuredMacros.fatG,
+      source: 'preset',
+      isCaffeinated: Boolean(selectedMeasurableFood.isCaffeinated),
+      caffeineVariant: selectedMeasurableFood.isCaffeinated
+        ? 'caffeinated'
+        : undefined,
+      notes: `Measured: ${formatAmountLabel(validWeightAmount, selectedMeasurableFood.unit)} (ref ${selectedMeasurableFood.referenceAmount}${selectedMeasurableFood.unit})`,
+    };
+
+    if (
+      shouldWarnCaffeine(
+        validTime,
+        Boolean(selectedMeasurableFood.isCaffeinated),
+        cutoffHour,
+      )
+    ) {
+      setPendingCaffeine({ kind: 'manual', mealData, isEdit: false });
+      return;
+    }
+
+    await commitManualMeal(mealData, false);
+  }
+
+  async function handleCreateCustomMeasurableFood(e: FormEvent) {
+    e.preventDefault();
+    setFormError(null);
+    const trimmed = newMeasName.trim();
+    if (!trimmed) {
+      setFormError('Food name is required.');
+      return;
+    }
+    const refAmount = Number(newMeasRefAmount === '' ? '100' : newMeasRefAmount);
+    const kcal = Number(newMeasCalories === '' ? '0' : newMeasCalories);
+    const p = Number(newMeasProtein === '' ? '0' : newMeasProtein);
+    const c = Number(newMeasCarbs === '' ? '0' : newMeasCarbs);
+    const f = Number(newMeasFat === '' ? '0' : newMeasFat);
+    if (!Number.isFinite(refAmount) || refAmount <= 0) {
+      setFormError('Reference amount must be greater than 0.');
+      return;
+    }
+    if (![kcal, p, c, f].every((n) => Number.isFinite(n) && n >= 0)) {
+      setFormError('Calories and macros must be valid non-negative numbers.');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const created = await addPreset({
+        name: trimmed,
+        servingLabel: `per ${refAmount}${newMeasUnit}`,
+        calories: Math.round(kcal),
+        proteinG: Math.round(p * 10) / 10,
+        carbsG: Math.round(c * 10) / 10,
+        fatG: Math.round(f * 10) / 10,
+        isCaffeinated: false,
+        category: 'custom',
+        isMeasurable: true,
+        unit: newMeasUnit,
+        referenceAmount: refAmount,
+        defaultAmount: refAmount,
+      });
+      setSelectedMeasurableId(created.id);
+      setWeightInput(String(refAmount));
+      setShowNewMeasurableForm(false);
+      setNewMeasName('');
+      setNewMeasUnit('g');
+      setNewMeasRefAmount('100');
+      setNewMeasCalories('');
+      setNewMeasProtein('');
+      setNewMeasCarbs('');
+      setNewMeasFat('');
+    } catch (err: unknown) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to save custom measurable food.',
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   const modalTitle = isEditMode ? 'Edit Meal' : 'Quick Add Meal';
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={modalTitle}>
       <div className="space-y-4">
         {!isEditMode && (
-          <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-800/80 p-1">
+          <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-800/80 p-1">
             <button
               type="button"
               onClick={() => {
                 setActiveMode('presets');
                 setPendingCaffeine(null);
+                setFormError(null);
               }}
-              className={`min-h-[44px] rounded-lg px-3 text-sm font-semibold transition-colors ${
+              className={`min-h-[44px] rounded-lg px-2 text-xs font-semibold transition-colors ${
                 activeMode === 'presets'
                   ? 'bg-emerald-500 text-slate-950'
                   : 'text-slate-300 hover:text-slate-100'
@@ -417,10 +632,27 @@ export function QuickAddSheet({
             <button
               type="button"
               onClick={() => {
+                setActiveMode('measurable');
+                setPendingCaffeine(null);
+                setFormError(null);
+              }}
+              className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors ${
+                activeMode === 'measurable'
+                  ? 'bg-cyan-500 text-slate-950'
+                  : 'text-slate-300 hover:text-slate-100'
+              }`}
+            >
+              <Scale className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>By Weight</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setActiveMode('manual');
                 setPendingCaffeine(null);
+                setFormError(null);
               }}
-              className={`min-h-[44px] rounded-lg px-3 text-sm font-semibold transition-colors ${
+              className={`min-h-[44px] rounded-lg px-2 text-xs font-semibold transition-colors ${
                 activeMode === 'manual'
                   ? 'bg-emerald-500 text-slate-950'
                   : 'text-slate-300 hover:text-slate-100'
@@ -582,6 +814,9 @@ export function QuickAddSheet({
             {!showNewPresetForm &&
               state.presets
                 .filter((preset) => {
+                  if (preset.isMeasurable) {
+                    return false;
+                  }
                   if (
                     presetCategoryFilter !== 'all' &&
                     preset.category !== presetCategoryFilter
@@ -882,6 +1117,420 @@ export function QuickAddSheet({
                     <button
                       type="button"
                       onClick={() => setShowNewPresetForm(false)}
+                      className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-800 px-3 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        ) : activeMode === 'measurable' && !isEditMode ? (
+          <div className="space-y-3">
+            {/* Live Weight Calculator Card */}
+            {selectedMeasurableFood && !showNewMeasurableForm && (
+              <form
+                onSubmit={handleLogMeasuredFood}
+                className="space-y-3 rounded-2xl border border-cyan-500/35 bg-slate-950/80 p-3.5"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <h3 className="text-sm font-semibold text-slate-100">
+                      {selectedMeasurableFood.name}
+                    </h3>
+                    <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
+                      per {selectedMeasurableFood.referenceAmount}
+                      {selectedMeasurableFood.unit}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Base: {selectedMeasurableFood.calories} kcal ·{' '}
+                    {selectedMeasurableFood.proteinG}g P ·{' '}
+                    {selectedMeasurableFood.carbsG}g C ·{' '}
+                    {selectedMeasurableFood.fatG}g F
+                  </p>
+                </div>
+
+                {/* Weight Input */}
+                <div className="space-y-2">
+                  <label className="block space-y-1">
+                    <span className="block text-[11px] font-medium text-slate-300">
+                      Food Weight ({selectedMeasurableFood.unit})
+                    </span>
+                    <div className="relative flex items-center">
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="1"
+                        aria-label="Food weight"
+                        placeholder={String(selectedMeasurableFood.defaultAmount)}
+                        value={weightInput}
+                        onChange={(e) => {
+                          setWeightInput(e.target.value);
+                          setFormError(null);
+                        }}
+                        className="min-h-[46px] w-full rounded-xl border border-slate-700 bg-slate-900 pl-3 pr-12 text-base font-semibold tabular-nums text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
+                      />
+                      <span className="pointer-events-none absolute right-3 rounded-md bg-slate-800 px-2 py-0.5 text-xs font-semibold text-cyan-300">
+                        {selectedMeasurableFood.unit}
+                      </span>
+                    </div>
+                  </label>
+
+                  {/* Quick Weight Chips */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedMeasurableFood.quickAmounts.map((amt) => {
+                      const isActive = validWeightAmount === amt;
+                      return (
+                        <button
+                          key={amt}
+                          type="button"
+                          onClick={() => {
+                            setWeightInput(String(amt));
+                            setFormError(null);
+                          }}
+                          className={`min-h-[34px] rounded-lg px-2.5 text-xs font-semibold tabular-nums transition-colors ${
+                            isActive
+                              ? 'bg-cyan-500 text-slate-950'
+                              : 'border border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-200'
+                          }`}
+                        >
+                          {amt}
+                          {selectedMeasurableFood.unit}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Live Auto-Calculated Calories & Macros */}
+                <div
+                  className="grid grid-cols-4 gap-1.5"
+                  aria-label="Calculated calories and macros"
+                >
+                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2 text-center">
+                    <div className="text-[10px] font-medium text-emerald-300/90">
+                      Calories
+                    </div>
+                    <div
+                      data-testid="measured-calories"
+                      className="mt-0.5 text-sm font-bold tabular-nums text-emerald-300"
+                    >
+                      {calculatedMeasuredMacros.calories}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-cyan-500/25 bg-cyan-500/10 p-2 text-center">
+                    <div className="text-[10px] font-medium text-cyan-300/90">
+                      Protein
+                    </div>
+                    <div
+                      data-testid="measured-protein"
+                      className="mt-0.5 text-sm font-bold tabular-nums text-cyan-300"
+                    >
+                      {calculatedMeasuredMacros.proteinG}g
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-2 text-center">
+                    <div className="text-[10px] font-medium text-amber-300/90">
+                      Carbs
+                    </div>
+                    <div
+                      data-testid="measured-carbs"
+                      className="mt-0.5 text-sm font-bold tabular-nums text-amber-300"
+                    >
+                      {calculatedMeasuredMacros.carbsG}g
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-rose-500/25 bg-rose-500/10 p-2 text-center">
+                    <div className="text-[10px] font-medium text-rose-300/90">
+                      Fat
+                    </div>
+                    <div
+                      data-testid="measured-fat"
+                      className="mt-0.5 text-sm font-bold tabular-nums text-rose-300"
+                    >
+                      {calculatedMeasuredMacros.fatG}g
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSaving || validWeightAmount <= 0}
+                  className="inline-flex min-h-[46px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-sm font-bold text-slate-950 transition-colors hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {validWeightAmount > 0
+                      ? `Log ${formatAmountLabel(validWeightAmount, selectedMeasurableFood.unit)} (${calculatedMeasuredMacros.calories} kcal)`
+                      : 'Enter Weight to Log'}
+                  </span>
+                </button>
+              </form>
+            )}
+
+            {/* Search & Category Filters */}
+            {!showNewMeasurableForm && (
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  aria-label="Search measurable foods"
+                  placeholder="Search chicken, rice, tilapia, egg, oats..."
+                  value={measurableQuery}
+                  onChange={(e) => setMeasurableQuery(e.target.value)}
+                  className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {MEASURABLE_FOOD_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      aria-label={`Filter measurable foods: ${cat.label}`}
+                      aria-pressed={measurableCategory === cat.id}
+                      onClick={() => setMeasurableCategory(cat.id)}
+                      className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold transition-colors ${
+                        measurableCategory === cat.id
+                          ? 'bg-cyan-500 text-slate-950'
+                          : 'border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Measurable Food List */}
+                <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
+                  {filteredMeasurableFoods.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-slate-800 bg-slate-950/60 px-3 py-4 text-center text-xs text-slate-400">
+                      No measurable foods match your filter. Add a custom one
+                      below!
+                    </p>
+                  ) : (
+                    filteredMeasurableFoods.map((food) => {
+                      const isSelected = selectedMeasurableFood?.id === food.id;
+                      return (
+                        <div
+                          key={food.id}
+                          className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 transition-colors ${
+                            isSelected
+                              ? 'border-cyan-500/60 bg-cyan-500/10'
+                              : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleSelectMeasurableFood(food)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-semibold text-slate-100">
+                                {food.name}
+                              </span>
+                              {food.isCustom && (
+                                <span className="rounded-full bg-fuchsia-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-fuchsia-300">
+                                  Custom
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-slate-400">
+                              per {food.referenceAmount}
+                              {food.unit}: {food.calories} kcal ·{' '}
+                              {food.proteinG}g P · {food.carbsG}g C ·{' '}
+                              {food.fatG}g F
+                            </div>
+                          </button>
+
+                          {food.isCustom && (
+                            <button
+                              type="button"
+                              aria-label={`Delete measurable food ${food.name}`}
+                              onClick={() => void deletePreset(food.id)}
+                              className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-400 hover:border-rose-500/40 hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Add Custom Measurable Food */}
+            <div
+              className={
+                showNewMeasurableForm
+                  ? ''
+                  : 'border-t border-slate-800 pt-2.5'
+              }
+            >
+              {!showNewMeasurableForm ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormError(null);
+                    setShowNewMeasurableForm(true);
+                  }}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-700 bg-slate-950/60 px-3 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-500/50 hover:text-cyan-300"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Add Custom Measurable Food</span>
+                </button>
+              ) : (
+                <form
+                  onSubmit={handleCreateCustomMeasurableFood}
+                  className="space-y-2.5 rounded-2xl border border-slate-700 bg-slate-950/80 p-3"
+                >
+                  <div className="text-xs font-semibold text-slate-100">
+                    New Custom Measurable Food
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="custom-meas-name"
+                      className="mb-1 block text-xs text-slate-300"
+                    >
+                      Food Name
+                    </label>
+                    <input
+                      id="custom-meas-name"
+                      type="text"
+                      required
+                      placeholder="e.g., Chicken Adobo (lean)"
+                      value={newMeasName}
+                      onChange={(e) => setNewMeasName(e.target.value)}
+                      className="min-h-[42px] w-full rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label
+                        htmlFor="custom-meas-ref"
+                        className="mb-1 block text-xs text-slate-300"
+                      >
+                        Reference Amount
+                      </label>
+                      <input
+                        id="custom-meas-ref"
+                        type="number"
+                        min="1"
+                        step="1"
+                        inputMode="numeric"
+                        value={newMeasRefAmount}
+                        onChange={(e) => setNewMeasRefAmount(e.target.value)}
+                        className="min-h-[42px] w-full rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="custom-meas-unit"
+                        className="mb-1 block text-xs text-slate-300"
+                      >
+                        Unit
+                      </label>
+                      <select
+                        id="custom-meas-unit"
+                        value={newMeasUnit}
+                        onChange={(e) =>
+                          setNewMeasUnit(e.target.value as FoodMeasurementUnit)
+                        }
+                        className="min-h-[42px] w-full rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
+                      >
+                        <option value="g">Grams (g)</option>
+                        <option value="ml">Milliliters (ml)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label
+                        htmlFor="custom-meas-calories"
+                        className="mb-1 block text-xs text-slate-300"
+                      >
+                        Calories (per {newMeasRefAmount || '100'}
+                        {newMeasUnit})
+                      </label>
+                      <input
+                        id="custom-meas-calories"
+                        type="number"
+                        min="0"
+                        step="1"
+                        inputMode="numeric"
+                        value={newMeasCalories}
+                        onChange={(e) => setNewMeasCalories(e.target.value)}
+                        className="min-h-[42px] w-full rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="custom-meas-protein"
+                        className="mb-1 block text-xs text-slate-300"
+                      >
+                        Protein (g)
+                      </label>
+                      <input
+                        id="custom-meas-protein"
+                        type="number"
+                        min="0"
+                        step="0.1"
+                        inputMode="decimal"
+                        value={newMeasProtein}
+                        onChange={(e) => setNewMeasProtein(e.target.value)}
+                        className="min-h-[42px] w-full rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="custom-meas-carbs"
+                        className="mb-1 block text-xs text-slate-300"
+                      >
+                        Carbs (g)
+                      </label>
+                      <input
+                        id="custom-meas-carbs"
+                        type="number"
+                        min="0"
+                        step="0.1"
+                        inputMode="decimal"
+                        value={newMeasCarbs}
+                        onChange={(e) => setNewMeasCarbs(e.target.value)}
+                        className="min-h-[42px] w-full rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="custom-meas-fat"
+                        className="mb-1 block text-xs text-slate-300"
+                      >
+                        Fat (g)
+                      </label>
+                      <input
+                        id="custom-meas-fat"
+                        type="number"
+                        min="0"
+                        step="0.1"
+                        inputMode="decimal"
+                        value={newMeasFat}
+                        onChange={(e) => setNewMeasFat(e.target.value)}
+                        className="min-h-[42px] w-full rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      type="submit"
+                      disabled={isSaving}
+                      className="min-h-[44px] flex-1 rounded-xl bg-cyan-500 px-3 text-xs font-bold text-slate-950 transition-colors hover:bg-cyan-400 disabled:opacity-50"
+                    >
+                      Save Measurable Food
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewMeasurableForm(false)}
                       className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-800 px-3 text-xs font-semibold text-slate-200 hover:bg-slate-700"
                     >
                       Cancel

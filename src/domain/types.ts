@@ -38,6 +38,7 @@ export interface MacroTotals {
 }
 
 export type FoodPresetCategory = 'drink' | 'protein' | 'carb' | 'meal' | 'custom';
+export type FoodMeasurementUnit = 'g' | 'ml';
 
 export interface FoodPreset {
   id: string;
@@ -53,6 +54,10 @@ export interface FoodPreset {
   caffeineFreeVariantLabel?: string;
   caffeineFreeAlternativeName?: string;
   category: FoodPresetCategory;
+  isMeasurable?: boolean;
+  unit?: FoodMeasurementUnit;
+  referenceAmount?: number;
+  defaultAmount?: number;
 }
 
 export type MealSource = 'preset' | 'manual' | 'ai_photo' | 'ai_text' | 'seed';

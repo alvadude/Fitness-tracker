@@ -249,6 +249,23 @@ export function validateBackupPayload(raw: unknown): FitnessBackupPayload {
         item.category === 'custom'
           ? item.category
           : 'custom',
+      ...(item.isMeasurable === true
+        ? {
+            isMeasurable: true,
+            unit: item.unit === 'ml' ? 'ml' : 'g',
+            referenceAmount:
+              typeof item.referenceAmount === 'number' &&
+              Number.isFinite(item.referenceAmount) &&
+              item.referenceAmount > 0
+                ? item.referenceAmount
+                : 100,
+            ...(typeof item.defaultAmount === 'number' &&
+            Number.isFinite(item.defaultAmount) &&
+            item.defaultAmount > 0
+              ? { defaultAmount: item.defaultAmount }
+              : {}),
+          }
+        : {}),
     };
   });
 
