@@ -192,7 +192,7 @@ describe('AI Weekly Plan Auto-Alignment & Workout Compliance Calendar', () => {
     ).toBeInTheDocument();
   });
 
-  it('renders Workout Compliance Calendar in both Training and Progress tabs and syncs compliance ticks', async () => {
+  it('syncs compliance ticks cleanly between the revamped Training tab and the Progress tab Workout Compliance Calendar', async () => {
     const user = userEvent.setup();
     const repo = new IndexedDbRepository({
       localStorageKey: 'test_compliance_calendar_tabs',
@@ -206,29 +206,41 @@ describe('AI Weekly Plan Auto-Alignment & Workout Compliance Calendar', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole('region', { name: 'Workout Compliance Calendar' }),
-      ).toBeInTheDocument();
+        screen.queryByText('Loading fitness data...'),
+      ).not.toBeInTheDocument();
     });
 
-    const trainingCalendar = screen.getByRole('region', {
-      name: 'Workout Compliance Calendar',
+    // Navigate to Friday 2026-11-27 in the revamped Training Daily tab and mark it Partial
+    await user.click(screen.getByRole('button', { name: 'Previous day' }));
+    await waitFor(() => {
+      expect(screen.getByText('Friday — Full Body Burn')).toBeInTheDocument();
     });
-    // Mark Saturday 2026-11-28 or Friday 2026-11-27 Partial via calendar
-    const friCell = within(trainingCalendar).getByRole('button', {
-      name: /2026-11-27/i,
-    });
-    await user.click(friCell);
+
     await user.click(
-      within(trainingCalendar).getByRole('button', {
-        name: 'Calendar status: Partially Completed',
+      screen.getByRole('button', {
+        name: 'Set daily status: Partially Completed',
       }),
     );
 
     await waitFor(() => {
-      expect(within(trainingCalendar).getByText('1 Partial')).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', {
+          name: 'Set daily status: Partially Completed',
+        }),
+      ).toHaveAttribute('aria-pressed', 'true');
     });
 
-    // Switch to Progress tab -> Calendar is visible and shows the synced 1 Partial count
+    // Step back to Saturday 2026-11-28 and verify the Schedule tab shows the Partial status for 2026-11-27
+    await user.click(screen.getByRole('button', { name: 'Next day' }));
+    await user.click(screen.getByRole('tab', { name: 'Schedule' }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Mark 2026-11-27 as Partial' }),
+      ).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    // Switch to Progress tab -> Workout Compliance Calendar shows the synced 1 Partial count
     await user.click(screen.getByRole('button', { name: 'Progress' }));
     await waitFor(() => {
       expect(
@@ -239,5 +251,29 @@ describe('AI Weekly Plan Auto-Alignment & Workout Compliance Calendar', () => {
       name: 'Workout Compliance Calendar',
     });
     expect(within(progressCalendar).getByText('1 Partial')).toBeInTheDocument();
+
+    // Tick Thursday 2026-11-26 Completed in the Progress calendar (seeded Nov 24 & 25 are already Done -> 3 Done)
+    expect(within(progressCalendar).getByText('2 Done')).toBeInTheDocument();
+    const thuCell = within(progressCalendar).getByRole('button', {
+      name: /2026-11-26/i,
+    });
+    await user.click(thuCell);
+    await user.click(
+      within(progressCalendar).getByRole('button', {
+        name: 'Calendar status: Completed',
+      }),
+    );
+
+    await waitFor(() => {
+      expect(within(progressCalendar).getByText('3 Done')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Training' }));
+    await user.click(screen.getByRole('tab', { name: 'Schedule' }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Mark 2026-11-26 as Done' }),
+      ).toHaveAttribute('aria-pressed', 'true');
+    });
   });
 });

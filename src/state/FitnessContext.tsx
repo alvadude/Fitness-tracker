@@ -32,8 +32,14 @@ import type {
   WeeklyWorkoutPlan,
   WeighInEntry,
   WorkoutCompletionStatus,
+  WorkoutPreset,
   WorkoutSession,
 } from '../domain/types';
+import {
+  createWorkoutSessionFromPreset,
+  getEffectiveWorkoutPresets,
+  slugifyExerciseId,
+} from '../domain/workoutPresets';
 import {
   getFitnessRepository,
   getStoredGeminiApiKey,
@@ -73,11 +79,21 @@ export interface FitnessContextValue {
   setSelectedDate: (date: IsoDate) => void;
   currentWeightKg: number;
   geminiApiKey: string;
+  workoutPresets: WorkoutPreset[];
   addMeal: (meal: Omit<MealEntry, 'id' | 'createdAt'>) => Promise<MealEntry>;
   updateMeal: (meal: MealEntry) => Promise<void>;
   deleteMeal: (id: string) => Promise<void>;
   addPreset: (preset: Omit<FoodPreset, 'id'>) => Promise<FoodPreset>;
   deletePreset: (id: string) => Promise<void>;
+  saveWorkoutPreset: (
+    preset: Omit<WorkoutPreset, 'id'> & { id?: string },
+  ) => Promise<WorkoutPreset>;
+  deleteWorkoutPreset: (id: string) => Promise<void>;
+  resetWorkoutPresets: () => Promise<void>;
+  applyPresetToDate: (
+    date: IsoDate,
+    presetId: string,
+  ) => Promise<WorkoutSession>;
   getOrCreateWorkoutForDate: (date: IsoDate) => WorkoutSession;
   saveWorkout: (session: WorkoutSession) => Promise<void>;
   logCardioForDate: (
@@ -214,6 +230,10 @@ export function FitnessProvider({
   }, [enqueueMutation, hydrateRepo, repo]);
 
   const currentWeightKg = useMemo(() => computeCurrentWeightKg(state), [state]);
+  const workoutPresets = useMemo(
+    () => getEffectiveWorkoutPresets(state.workoutPresets),
+    [state.workoutPresets],
+  );
 
   const addMeal = useCallback(
     (mealInput: Omit<MealEntry, 'id' | 'createdAt'>) =>
@@ -331,6 +351,126 @@ export function FitnessProvider({
           stateRef.current = nextState;
           setState(nextState);
         }
+      }),
+    [enqueueMutation, hydrateRepo, repo],
+  );
+
+  const saveWorkoutPreset = useCallback(
+    (presetInput: Omit<WorkoutPreset, 'id'> & { id?: string }) =>
+      enqueueMutation(async () => {
+        const current = await hydrateRepo(repo);
+        const basePresets = getEffectiveWorkoutPresets(current.workoutPresets);
+        const nowIso = new Date().toISOString();
+        const normalizedExercises = presetInput.exercises.map((ex) => ({
+          ...ex,
+          exerciseId: ex.exerciseId.trim() || slugifyExerciseId(ex.name),
+        }));
+        const presetId = presetInput.id?.trim() || generateId('wpreset');
+        const existingIdx = basePresets.findIndex((p) => p.id === presetId);
+        const savedPreset: WorkoutPreset = {
+          ...presetInput,
+          id: presetId,
+          exercises: normalizedExercises,
+          isBuiltIn:
+            existingIdx >= 0
+              ? basePresets[existingIdx].isBuiltIn
+              : presetInput.isBuiltIn ?? false,
+          updatedAt: nowIso,
+        };
+        const nextPresets =
+          existingIdx >= 0
+            ? basePresets.map((p) => (p.id === presetId ? savedPreset : p))
+            : [...basePresets, savedPreset];
+        if (typeof repo.saveWorkoutPresets === 'function') {
+          await repo.saveWorkoutPresets(nextPresets);
+        }
+        const nextState: FitnessAppState = {
+          ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: nowIso,
+          workoutPresets: nextPresets,
+        };
+        if (activeRepoRef.current === repo) {
+          stateRef.current = nextState;
+          setState(nextState);
+        }
+        return savedPreset;
+      }),
+    [enqueueMutation, hydrateRepo, repo],
+  );
+
+  const deleteWorkoutPreset = useCallback(
+    (id: string) =>
+      enqueueMutation(async () => {
+        const current = await hydrateRepo(repo);
+        const basePresets = getEffectiveWorkoutPresets(current.workoutPresets);
+        const nextPresets = basePresets.filter((p) => p.id !== id);
+        if (typeof repo.saveWorkoutPresets === 'function') {
+          await repo.saveWorkoutPresets(nextPresets);
+        }
+        const nextState: FitnessAppState = {
+          ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
+          workoutPresets: nextPresets,
+        };
+        if (activeRepoRef.current === repo) {
+          stateRef.current = nextState;
+          setState(nextState);
+        }
+      }),
+    [enqueueMutation, hydrateRepo, repo],
+  );
+
+  const resetWorkoutPresets = useCallback(
+    () =>
+      enqueueMutation(async () => {
+        const current = await hydrateRepo(repo);
+        const defaults = getEffectiveWorkoutPresets(undefined);
+        if (typeof repo.saveWorkoutPresets === 'function') {
+          await repo.saveWorkoutPresets(defaults);
+        }
+        const nextState: FitnessAppState = {
+          ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
+          workoutPresets: defaults,
+        };
+        if (activeRepoRef.current === repo) {
+          stateRef.current = nextState;
+          setState(nextState);
+        }
+      }),
+    [enqueueMutation, hydrateRepo, repo],
+  );
+
+  const applyPresetToDate = useCallback(
+    (date: IsoDate, presetId: string) =>
+      enqueueMutation(async () => {
+        const current = await hydrateRepo(repo);
+        const available = getEffectiveWorkoutPresets(current.workoutPresets);
+        const preset = available.find((p) => p.id === presetId);
+        if (!preset) {
+          throw new Error(`Workout preset "${presetId}" not found.`);
+        }
+        const existing = current.workouts.find((w) => w.date === date);
+        const session = createWorkoutSessionFromPreset(preset, date, existing);
+        await repo.upsertWorkout(session);
+        const exists = current.workouts.some((w) => w.id === session.id);
+        const nextWorkouts = exists
+          ? current.workouts.map((w) => (w.id === session.id ? session : w))
+          : [...current.workouts, session];
+        const nextState: FitnessAppState = {
+          ...current,
+          stateRevision: (current.stateRevision ?? 0) + 1,
+          lastModifiedAt: new Date().toISOString(),
+          workouts: nextWorkouts,
+        };
+        if (activeRepoRef.current === repo) {
+          stateRef.current = nextState;
+          setState(nextState);
+        }
+        return session;
       }),
     [enqueueMutation, hydrateRepo, repo],
   );
@@ -944,11 +1084,16 @@ export function FitnessProvider({
       setSelectedDate,
       currentWeightKg,
       geminiApiKey,
+      workoutPresets,
       addMeal,
       updateMeal,
       deleteMeal,
       addPreset,
       deletePreset,
+      saveWorkoutPreset,
+      deleteWorkoutPreset,
+      resetWorkoutPresets,
+      applyPresetToDate,
       getOrCreateWorkoutForDate,
       saveWorkout,
       logCardioForDate,
@@ -975,11 +1120,16 @@ export function FitnessProvider({
       selectedDate,
       currentWeightKg,
       geminiApiKey,
+      workoutPresets,
       addMeal,
       updateMeal,
       deleteMeal,
       addPreset,
       deletePreset,
+      saveWorkoutPreset,
+      deleteWorkoutPreset,
+      resetWorkoutPresets,
+      applyPresetToDate,
       getOrCreateWorkoutForDate,
       saveWorkout,
       logCardioForDate,
