@@ -16,6 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  EXERCISE_CATALOG_BY_ID,
+  EXERCISE_CATALOG_GROUPS,
+} from '../../domain/exerciseCatalog';
+import {
   addDaysIsoDate,
   formatIsoDateLocal,
   getDayTypeForDate,
@@ -145,6 +149,7 @@ export function TrainingView() {
     useState<RestTimerExternalStart | null>(null);
   const timerKeyRef = useRef<number>(1);
   const [showAddExercise, setShowAddExercise] = useState(false);
+  const [customExCatalogId, setCustomExCatalogId] = useState('');
   const [customExName, setCustomExName] = useState('');
   const [customExEquipment, setCustomExEquipment] = useState<
     'barbell' | 'dumbbell' | 'bodyweight'
@@ -152,6 +157,7 @@ export function TrainingView() {
   const [customExSets, setCustomExSets] = useState('3');
   const [customExRepsMin, setCustomExRepsMin] = useState('8');
   const [customExRepsMax, setCustomExRepsMax] = useState('12');
+  const [customExRestSec, setCustomExRestSec] = useState<90 | 120 | 180>(90);
 
   useEffect(() => {
     selectedDateRef.current = selectedDate;
@@ -915,13 +921,23 @@ export function TrainingView() {
               const numSets = Math.max(1, Math.min(8, Number(customExSets) || 3));
               const minR = Math.max(1, Number(customExRepsMin) || 8);
               const maxR = Math.max(minR, Number(customExRepsMax) || 12);
+              const catalogMatch = customExCatalogId
+                ? EXERCISE_CATALOG_BY_ID.get(customExCatalogId)
+                : undefined;
               const newExercise: ExerciseLog = {
                 exerciseId:
-                  trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '_') ||
-                  `custom_${Date.now()}`,
+                  catalogMatch &&
+                  catalogMatch.name.toLowerCase() === trimmed.toLowerCase()
+                    ? catalogMatch.exerciseId
+                    : trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '_') ||
+                      `custom_${Date.now()}`,
                 name: trimmed,
                 equipment: customExEquipment,
-                defaultRestSec: customExEquipment === 'barbell' ? 120 : 90,
+                defaultRestSec: catalogMatch
+                  ? customExRestSec
+                  : customExEquipment === 'barbell'
+                    ? 120
+                    : 90,
                 sets: Array.from({ length: numSets }, (_, i) => ({
                   setNumber: i + 1,
                   targetRepsMin: minR,
@@ -932,6 +948,7 @@ export function TrainingView() {
                 })),
               };
               void handleSaveExercises([...session.exercises, newExercise]);
+              setCustomExCatalogId('');
               setCustomExName('');
               setShowAddExercise(false);
             }}
@@ -940,57 +957,116 @@ export function TrainingView() {
             <div className="text-xs font-semibold text-slate-100">
               Add Exercise to {selectedDate}
             </div>
-            <input
-              type="text"
-              aria-label="Custom exercise name"
-              required
-              placeholder="e.g., Dumbbell Bicep Curl"
-              value={customExName}
-              onChange={(e) => setCustomExName(e.target.value)}
-              className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-slate-100"
-            />
-            <div className="grid grid-cols-3 gap-2">
+            <label className="block space-y-1">
+              <span className="block text-[11px] font-medium text-slate-400">
+                Pick by Target Body Part
+              </span>
               <select
-                aria-label="Custom exercise equipment"
-                value={customExEquipment}
-                onChange={(e) =>
-                  setCustomExEquipment(
-                    e.target.value as 'barbell' | 'dumbbell' | 'bodyweight',
-                  )
-                }
-                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
+                aria-label="Choose exercise by body part"
+                value={customExCatalogId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setCustomExCatalogId(id);
+                  const picked = EXERCISE_CATALOG_BY_ID.get(id);
+                  if (picked) {
+                    setCustomExName(picked.name);
+                    setCustomExEquipment(picked.equipment);
+                    setCustomExSets(String(picked.defaultSets));
+                    setCustomExRepsMin(String(picked.targetRepsMin));
+                    setCustomExRepsMax(String(picked.targetRepsMax));
+                    setCustomExRestSec(picked.defaultRestSec);
+                  }
+                }}
+                className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
               >
-                <option value="dumbbell">Dumbbell</option>
-                <option value="barbell">Barbell</option>
-                <option value="bodyweight">Bodyweight</option>
+                <option value="">
+                  — Choose from library (or type custom below) —
+                </option>
+                {EXERCISE_CATALOG_GROUPS.map((group) => (
+                  <optgroup key={group.id} label={group.label}>
+                    {group.exercises.map((ex) => (
+                      <option key={ex.exerciseId} value={ex.exerciseId}>
+                        {ex.name} ({ex.equipment})
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
               </select>
+            </label>
+            <label className="block space-y-1">
+              <span className="block text-[11px] font-medium text-slate-400">
+                Exercise Name (or Custom)
+              </span>
               <input
-                type="number"
-                min={1}
-                max={8}
-                aria-label="Custom exercise sets"
-                value={customExSets}
-                onChange={(e) => setCustomExSets(e.target.value)}
-                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
+                type="text"
+                aria-label="Custom exercise name"
+                required
+                placeholder="e.g., Dumbbell Bicep Curl"
+                value={customExName}
+                onChange={(e) => {
+                  setCustomExName(e.target.value);
+                  setCustomExCatalogId('');
+                }}
+                className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
               />
-              <div className="flex items-center gap-1">
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              <label className="block space-y-1">
+                <span className="block text-[10px] font-medium text-slate-400">
+                  Equipment
+                </span>
+                <select
+                  aria-label="Custom exercise equipment"
+                  value={customExEquipment}
+                  onChange={(e) =>
+                    setCustomExEquipment(
+                      e.target.value as 'barbell' | 'dumbbell' | 'bodyweight',
+                    )
+                  }
+                  className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
+                >
+                  <option value="dumbbell">Dumbbell</option>
+                  <option value="barbell">Barbell</option>
+                  <option value="bodyweight">Bodyweight</option>
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="block text-[10px] font-medium text-slate-400">
+                  Sets
+                </span>
                 <input
                   type="number"
                   min={1}
-                  aria-label="Custom exercise min reps"
-                  value={customExRepsMin}
-                  onChange={(e) => setCustomExRepsMin(e.target.value)}
+                  max={8}
+                  aria-label="Custom exercise sets"
+                  value={customExSets}
+                  onChange={(e) => setCustomExSets(e.target.value)}
                   className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
                 />
-                <span className="text-slate-500">–</span>
-                <input
-                  type="number"
-                  min={1}
-                  aria-label="Custom exercise max reps"
-                  value={customExRepsMax}
-                  onChange={(e) => setCustomExRepsMax(e.target.value)}
-                  className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
-                />
+              </label>
+              <div className="space-y-1">
+                <span className="block text-[10px] font-medium text-slate-400">
+                  Reps
+                </span>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={1}
+                    aria-label="Custom exercise min reps"
+                    value={customExRepsMin}
+                    onChange={(e) => setCustomExRepsMin(e.target.value)}
+                    className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
+                  />
+                  <span className="text-slate-500">–</span>
+                  <input
+                    type="number"
+                    min={1}
+                    aria-label="Custom exercise max reps"
+                    value={customExRepsMax}
+                    onChange={(e) => setCustomExRepsMax(e.target.value)}
+                    className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
+                  />
+                </div>
               </div>
             </div>
             <div className="flex gap-2">
@@ -1002,7 +1078,10 @@ export function TrainingView() {
               </button>
               <button
                 type="button"
-                onClick={() => setShowAddExercise(false)}
+                onClick={() => {
+                  setCustomExCatalogId('');
+                  setShowAddExercise(false);
+                }}
                 className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-800 px-3 text-xs font-semibold text-slate-300"
               >
                 Cancel

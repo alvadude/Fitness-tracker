@@ -15,6 +15,10 @@ import {
 } from 'lucide-react';
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { Modal } from '../../components/Modal';
+import {
+  EXERCISE_CATALOG_BY_ID,
+  EXERCISE_CATALOG_GROUPS,
+} from '../../domain/exerciseCatalog';
 import type {
   IsoDate,
   WorkoutFocusSubtype,
@@ -1087,6 +1091,41 @@ export function WorkoutPresetsPanel({
                         </button>
                       </div>
                     </div>
+
+                    <select
+                      aria-label={`Quick-pick exercise ${idx + 1} by body part`}
+                      value=""
+                      onChange={(e) => {
+                        const picked = EXERCISE_CATALOG_BY_ID.get(
+                          e.target.value,
+                        );
+                        if (!picked) return;
+                        updateDraftExercise(row.key, {
+                          originalExerciseId: picked.exerciseId,
+                          originalName: picked.name,
+                          name: picked.name,
+                          equipment: picked.equipment,
+                          sets: String(picked.defaultSets),
+                          targetRepsMin: String(picked.targetRepsMin),
+                          targetRepsMax: String(picked.targetRepsMax),
+                          defaultRestSec: picked.defaultRestSec,
+                        });
+                      }}
+                      className="min-h-[36px] w-full rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-1 text-[11px] text-slate-300 focus:border-cyan-500 focus:outline-none"
+                    >
+                      <option value="">
+                        — Quick-pick by body part (optional) —
+                      </option>
+                      {EXERCISE_CATALOG_GROUPS.map((group) => (
+                        <optgroup key={group.id} label={group.label}>
+                          {group.exercises.map((ex) => (
+                            <option key={ex.exerciseId} value={ex.exerciseId}>
+                              {ex.name} ({ex.equipment})
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
 
                     <input
                       type="text"

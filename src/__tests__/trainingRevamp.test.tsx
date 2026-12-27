@@ -707,4 +707,70 @@ describe('Training Tab Revamp Integration', () => {
       screen.getByRole('heading', { name: 'Barbell Back Squat' }),
     ).toBeInTheDocument();
   });
+
+  it('provides a body-part categorized dropdown in Add Custom Exercise that auto-fills details and preserves canonical exerciseId', async () => {
+    const user = userEvent.setup();
+    const storageKey = 'test_training_body_part_dropdown';
+    const repo = new IndexedDbRepository({ localStorageKey: storageKey });
+    render(
+      <App repository={repo} initialTab="training" initialDate="2026-11-28" />,
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByText('Loading fitness data...'),
+      ).not.toBeInTheDocument();
+    });
+
+    await user.click(
+      screen.getByRole('button', { name: 'Add Custom Exercise' }),
+    );
+
+    const dropdown = screen.getByLabelText('Choose exercise by body part');
+    const optgroups = Array.from(dropdown.querySelectorAll('optgroup')).map(
+      (g) => g.getAttribute('label'),
+    );
+    expect(optgroups).toEqual(
+      expect.arrayContaining([
+        'Chest',
+        'Back',
+        'Shoulders & Traps',
+        'Biceps & Forearms',
+        'Triceps',
+        'Quads',
+        'Hamstrings & Glutes',
+        'Calves',
+        'Core & Abs',
+      ]),
+    );
+
+    await user.selectOptions(dropdown, 'db_bicep_curl');
+
+    expect(screen.getByLabelText('Custom exercise name')).toHaveValue(
+      'Dumbbell Bicep Curl',
+    );
+    expect(screen.getByLabelText('Custom exercise equipment')).toHaveValue(
+      'dumbbell',
+    );
+    expect(screen.getByLabelText('Custom exercise sets')).toHaveValue(3);
+    expect(screen.getByLabelText('Custom exercise min reps')).toHaveValue(10);
+    expect(screen.getByLabelText('Custom exercise max reps')).toHaveValue(12);
+
+    await user.click(screen.getByRole('button', { name: 'Add to Session' }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Dumbbell Bicep Curl' }),
+      ).toBeInTheDocument();
+    });
+
+    const persisted = await repo.getState();
+    const session = persisted.workouts.find((w) => w.date === '2026-11-28');
+    expect(
+      session?.exercises.some(
+        (ex) =>
+          ex.exerciseId === 'db_bicep_curl' &&
+          ex.name === 'Dumbbell Bicep Curl',
+      ),
+    ).toBe(true);
+  });
 });
