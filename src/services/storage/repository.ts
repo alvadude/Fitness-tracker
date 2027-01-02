@@ -876,8 +876,32 @@ export function validateBackupPayload(raw: unknown): FitnessBackupPayload {
           val.steps >= 0
             ? Math.round(val.steps)
             : 0;
-        if (waterMl > 0 || steps > 0) {
-          validatedMetrics[dateKey] = { waterMl, steps };
+        const activeCaloriesKcal =
+          typeof val.activeCaloriesKcal === 'number' &&
+          Number.isFinite(val.activeCaloriesKcal) &&
+          val.activeCaloriesKcal > 0
+            ? Math.round(val.activeCaloriesKcal)
+            : undefined;
+        const totalCaloriesBurnedKcal =
+          typeof val.totalCaloriesBurnedKcal === 'number' &&
+          Number.isFinite(val.totalCaloriesBurnedKcal) &&
+          val.totalCaloriesBurnedKcal > 0
+            ? Math.round(val.totalCaloriesBurnedKcal)
+            : undefined;
+        if (
+          waterMl > 0 ||
+          steps > 0 ||
+          activeCaloriesKcal !== undefined ||
+          totalCaloriesBurnedKcal !== undefined
+        ) {
+          validatedMetrics[dateKey] = {
+            waterMl,
+            steps,
+            ...(activeCaloriesKcal !== undefined ? { activeCaloriesKcal } : {}),
+            ...(totalCaloriesBurnedKcal !== undefined
+              ? { totalCaloriesBurnedKcal }
+              : {}),
+          };
         }
       }
     }

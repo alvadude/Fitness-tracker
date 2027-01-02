@@ -14,6 +14,7 @@ import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.LeanBodyMassRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
@@ -53,6 +54,7 @@ class FitTrackHealthConnectPlugin : Plugin() {
             HealthPermission.getReadPermission(SleepSessionRecord::class),
             HealthPermission.getReadPermission(ExerciseSessionRecord::class),
             HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class),
+            HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class),
             HealthPermission.getReadPermission(WeightRecord::class),
             HealthPermission.getReadPermission(BodyFatRecord::class),
             HealthPermission.getReadPermission(LeanBodyMassRecord::class),
@@ -193,6 +195,8 @@ class FitTrackHealthConnectPlugin : Plugin() {
                 val granted = client.permissionController.getGrantedPermissions()
 
                 val dailyStepsArray = JSArray()
+                val dailyActiveCaloriesArray = JSArray()
+                val dailyTotalCaloriesArray = JSArray()
                 val sleepArray = JSArray()
                 val cardioArray = JSArray()
                 val weighInsArray = JSArray()
@@ -217,6 +221,66 @@ class FitTrackHealthConnectPlugin : Plugin() {
                                 item.put("date", bucket.startTime.toLocalDate().format(ISO_DATE_FMT))
                                 item.put("steps", count)
                                 dailyStepsArray.put(item)
+                            }
+                        }
+                    } catch (_: Exception) {
+                        // Continue syncing other granted data types
+                    }
+                }
+
+                // 1b. Daily Active Calories Burned (smartwatch daily movement + exercise burn)
+                if (granted.contains(HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class))) {
+                    try {
+                        val activeBuckets = client.aggregateGroupByPeriod(
+                            AggregateGroupByPeriodRequest(
+                                metrics = setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL),
+                                timeRangeFilter = TimeRangeFilter.between(
+                                    startLocalDateTime,
+                                    endLocalDateTime
+                                ),
+                                timeRangeSlicer = Period.ofDays(1)
+                            )
+                        )
+                        for (bucket in activeBuckets) {
+                            val kcal = bucket.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]
+                                ?.inKilocalories
+                                ?.roundToInt()
+                                ?: 0
+                            if (kcal > 0) {
+                                val item = JSObject()
+                                item.put("date", bucket.startTime.toLocalDate().format(ISO_DATE_FMT))
+                                item.put("activeCaloriesKcal", kcal)
+                                dailyActiveCaloriesArray.put(item)
+                            }
+                        }
+                    } catch (_: Exception) {
+                        // Continue syncing other granted data types
+                    }
+                }
+
+                // 1c. Daily Total Calories Burned (optional watch TDEE burn)
+                if (granted.contains(HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class))) {
+                    try {
+                        val totalBuckets = client.aggregateGroupByPeriod(
+                            AggregateGroupByPeriodRequest(
+                                metrics = setOf(TotalCaloriesBurnedRecord.ENERGY_TOTAL),
+                                timeRangeFilter = TimeRangeFilter.between(
+                                    startLocalDateTime,
+                                    endLocalDateTime
+                                ),
+                                timeRangeSlicer = Period.ofDays(1)
+                            )
+                        )
+                        for (bucket in totalBuckets) {
+                            val kcal = bucket.result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]
+                                ?.inKilocalories
+                                ?.roundToInt()
+                                ?: 0
+                            if (kcal > 0) {
+                                val item = JSObject()
+                                item.put("date", bucket.startTime.toLocalDate().format(ISO_DATE_FMT))
+                                item.put("totalCaloriesBurnedKcal", kcal)
+                                dailyTotalCaloriesArray.put(item)
                             }
                         }
                     } catch (_: Exception) {
@@ -255,10 +319,13 @@ class FitTrackHealthConnectPlugin : Plugin() {
                     }
                 }
 
-                // 3. Exercise Sessions + Active Calories Burned
+                // 3. Exercise Sessions + Active/Total Calories Burned
                 if (granted.contains(HealthPermission.getReadPermission(ExerciseSessionRecord::class))) {
-                    val canReadCalories = granted.contains(
+                    val canReadActiveCalories = granted.contains(
                         HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class)
+                    )
+                    val canReadTotalCalories = granted.contains(
+                        HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class)
                     )
                     try {
                         val exerciseRes = client.readRecords(
@@ -277,7 +344,7 @@ class FitTrackHealthConnectPlugin : Plugin() {
                             val mode = mapExerciseTypeToMode(session.exerciseType, label)
 
                             var activeKcal = 0
-                            if (canReadCalories) {
+                            if (canReadActiveCalories) {
                                 try {
                                     val agg = client.aggregate(
                                         AggregateRequest(
@@ -289,6 +356,25 @@ class FitTrackHealthConnectPlugin : Plugin() {
                                         )
                                     )
                                     activeKcal = agg[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]
+                                        ?.inKilocalories
+                                        ?.roundToInt()
+                                        ?: 0
+                                } catch (_: Exception) {
+                                    activeKcal = 0
+                                }
+                            }
+                            if (activeKcal == 0 && canReadTotalCalories) {
+                                try {
+                                    val agg = client.aggregate(
+                                        AggregateRequest(
+                                            metrics = setOf(TotalCaloriesBurnedRecord.ENERGY_TOTAL),
+                                            timeRangeFilter = TimeRangeFilter.between(
+                                                session.startTime,
+                                                session.endTime
+                                            )
+                                        )
+                                    )
+                                    activeKcal = agg[TotalCaloriesBurnedRecord.ENERGY_TOTAL]
                                         ?.inKilocalories
                                         ?.roundToInt()
                                         ?: 0
@@ -466,6 +552,8 @@ class FitTrackHealthConnectPlugin : Plugin() {
 
                 val ret = JSObject()
                 ret.put("dailySteps", dailyStepsArray)
+                ret.put("dailyActiveCalories", dailyActiveCaloriesArray)
+                ret.put("dailyTotalCalories", dailyTotalCaloriesArray)
                 ret.put("sleep", sleepArray)
                 ret.put("cardio", cardioArray)
                 ret.put("weighIns", weighInsArray)

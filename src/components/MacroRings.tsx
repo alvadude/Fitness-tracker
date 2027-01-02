@@ -1,3 +1,4 @@
+import type { ActivityBurnSource } from '../domain/nutrition';
 import type { MacroTargets, MacroTotals } from '../domain/types';
 
 export interface MacroRingsProps {
@@ -5,6 +6,8 @@ export interface MacroRingsProps {
   logged: MacroTotals;
   remaining: MacroTotals;
   cardioBurnToday?: number;
+  activityBurnSource?: ActivityBurnSource | null;
+  totalWatchCaloriesKcal?: number;
 }
 
 interface MacroBarRowProps {
@@ -80,18 +83,29 @@ export function MacroRings({
   logged,
   remaining,
   cardioBurnToday = 0,
+  activityBurnSource = null,
+  totalWatchCaloriesKcal,
 }: MacroRingsProps) {
   const radius = 48;
   const circumference = 2 * Math.PI * radius;
-  const calorieRatio =
-    targets.calories > 0
-      ? Math.min(1, Math.max(0, logged.calories / targets.calories))
-      : 0;
-  const dashOffset = circumference * (1 - calorieRatio);
-  const isOverCalories = remaining.calories < 0;
   const safeBurn = Math.max(0, Math.round(cardioBurnToday));
   const netCalories = round1(logged.calories - safeBurn);
   const netRemaining = round1(remaining.calories + safeBurn);
+  const adjustedCalorieTarget = round1(targets.calories + safeBurn);
+  const effectiveTarget = safeBurn > 0 ? adjustedCalorieTarget : targets.calories;
+  const calorieRatio =
+    effectiveTarget > 0
+      ? Math.min(1, Math.max(0, logged.calories / effectiveTarget))
+      : 0;
+  const dashOffset = circumference * (1 - calorieRatio);
+  const isOverCalories = remaining.calories < 0;
+  const isOverEffective = safeBurn > 0 ? netRemaining < 0 : isOverCalories;
+  const safeWatchTotal =
+    totalWatchCaloriesKcal !== undefined &&
+    Number.isFinite(totalWatchCaloriesKcal) &&
+    totalWatchCaloriesKcal > safeBurn
+      ? Math.round(totalWatchCaloriesKcal)
+      : 0;
 
   return (
     <div className="space-y-4">
@@ -115,7 +129,7 @@ export function MacroRings({
               cy="60"
               r={radius}
               fill="none"
-              stroke={isOverCalories ? '#f43f5e' : '#10b981'}
+              stroke={isOverEffective ? '#f43f5e' : '#10b981'}
               strokeWidth="10"
               strokeLinecap="round"
               strokeDasharray={circumference}
@@ -128,7 +142,7 @@ export function MacroRings({
               {logged.calories}
             </span>
             <span className="text-[11px] text-slate-400">
-              / {targets.calories}
+              / {effectiveTarget}
             </span>
             <span className="text-[10px] uppercase tracking-wider text-slate-500">
               kcal
@@ -153,20 +167,35 @@ export function MacroRings({
           </div>
 
           {safeBurn > 0 && (
-            <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1.5 text-xs text-cyan-300">
-              <div className="font-semibold">
-                Burned {safeBurn} kcal · Net {netCalories} kcal
+            <div className="space-y-1 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1.5 text-xs text-cyan-300">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="font-semibold">
+                  Burned {safeBurn} kcal · Net {netCalories} kcal
+                </span>
+                {activityBurnSource && (
+                  <span className="rounded-full bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200">
+                    {activityBurnSource}
+                  </span>
+                )}
               </div>
-              <div className="text-[11px] text-cyan-200/80">
+              <div className="text-[11px] text-cyan-200/85">
                 {netRemaining >= 0
                   ? `${netRemaining} net kcal left`
                   : `${Math.abs(netRemaining)} net kcal over`}
+                {' · '}
+                Budget {adjustedCalorieTarget} kcal
               </div>
+              {safeWatchTotal > 0 && (
+                <div className="text-[10px] text-slate-300">
+                  Watch total burn: {safeWatchTotal.toLocaleString()} kcal (BMR + active)
+                </div>
+              )}
             </div>
           )}
 
           <div className="text-[11px] text-slate-400">
             Week {targets.weekNumber} Target
+            {safeBurn > 0 ? ` (${targets.calories} base + ${safeBurn} active)` : ''}
           </div>
         </div>
       </div>

@@ -8,15 +8,18 @@ import {
   Flame,
   Footprints,
   MessageSquareText,
+  Moon,
   Pencil,
   Plus,
   Smartphone,
   Sparkles,
   Trash2,
+  Watch,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { MacroRings } from '../../components/MacroRings';
 import {
+  computeDailyActivityBurn,
   computeRemainingMacros,
   generateEveningAdvice,
   sumDailyMacros,
@@ -106,6 +109,11 @@ export function TodayView({
     [state.workouts, selectedDate],
   );
 
+  const dayMetrics = state.dailyMetrics?.[selectedDate] ?? {
+    waterMl: 0,
+    steps: 0,
+  };
+
   const cardioBurnToday = useMemo(
     () =>
       dayWorkout
@@ -117,6 +125,22 @@ export function TodayView({
     [dayWorkout],
   );
 
+  const activityBurn = useMemo(
+    () =>
+      computeDailyActivityBurn({
+        watchActiveCaloriesKcal: dayMetrics.activeCaloriesKcal,
+        cardioCaloriesKcal: cardioBurnToday,
+        steps: dayMetrics.steps,
+        bodyWeightKg: currentWeightKg,
+      }),
+    [
+      dayMetrics.activeCaloriesKcal,
+      cardioBurnToday,
+      dayMetrics.steps,
+      currentWeightKg,
+    ],
+  );
+
   const advice = useMemo(
     () =>
       generateEveningAdvice({
@@ -124,7 +148,7 @@ export function TodayView({
         remainingProteinG: remaining.proteinG,
         loggedFatG: logged.fatG,
         targetFatG: state.targets.fatG,
-        cardioBurnToday,
+        cardioBurnToday: activityBurn.totalBurnKcal,
         currentHour: new Date().getHours(),
         currentWeightKg,
         caffeineCutoffHour: state.profile.caffeineCutoffHour,
@@ -134,7 +158,7 @@ export function TodayView({
       remaining.proteinG,
       logged.fatG,
       state.targets.fatG,
-      cardioBurnToday,
+      activityBurn.totalBurnKcal,
       currentWeightKg,
       state.profile.caffeineCutoffHour,
     ],
@@ -147,11 +171,6 @@ export function TodayView({
         .sort((a, b) => b.proteinG - a.proteinG)[0] ?? null,
     [state.presets],
   );
-
-  const dayMetrics = state.dailyMetrics?.[selectedDate] ?? {
-    waterMl: 0,
-    steps: 0,
-  };
 
   const yesterdayIso = addDaysIsoDate(selectedDate, -1);
   const yesterdayMeals = useMemo(
@@ -380,7 +399,9 @@ export function TodayView({
           targets={state.targets}
           logged={logged}
           remaining={remaining}
-          cardioBurnToday={cardioBurnToday}
+          cardioBurnToday={activityBurn.totalBurnKcal}
+          activityBurnSource={activityBurn.sourceLabel}
+          totalWatchCaloriesKcal={dayMetrics.totalCaloriesBurnedKcal}
         />
 
         <div className="grid grid-cols-2 gap-2.5 pt-1">
@@ -583,8 +604,45 @@ export function TodayView({
                 className="min-h-[36px] w-full rounded-lg border border-slate-700 bg-slate-900 px-2 text-xs tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </div>
+            {activityBurn.watchActiveKcal > 0 ? (
+              <div className="text-[11px] font-medium text-cyan-300">
+                Watch active: {activityBurn.watchActiveKcal} kcal
+                {activityBurn.stepEstimatedKcal > 0
+                  ? ` (~${activityBurn.stepEstimatedKcal} from steps)`
+                  : ''}
+              </div>
+            ) : activityBurn.stepEstimatedKcal > 0 ? (
+              <div className="text-[11px] font-medium text-emerald-300/90">
+                ~{activityBurn.stepEstimatedKcal} kcal est. applied to budget
+              </div>
+            ) : null}
           </div>
         </div>
+
+        {(activityBurn.watchActiveKcal > 0 ||
+          (dayMetrics.totalCaloriesBurnedKcal ?? 0) > 0 ||
+          (dayWorkout?.sleepHours ?? 0) > 0) && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800/90 bg-slate-950/70 px-3 py-2 text-[11px]">
+            {activityBurn.watchActiveKcal > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/15 px-2 py-1 font-semibold tabular-nums text-cyan-200">
+                <Watch className="h-3 w-3 text-cyan-300" />
+                Watch Active: {activityBurn.watchActiveKcal} kcal
+              </span>
+            )}
+            {(dayMetrics.totalCaloriesBurnedKcal ?? 0) > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-slate-800/90 px-2 py-1 font-medium tabular-nums text-slate-200">
+                <Flame className="h-3 w-3 text-amber-400" />
+                Watch Total: {dayMetrics.totalCaloriesBurnedKcal?.toLocaleString()} kcal
+              </span>
+            )}
+            {(dayWorkout?.sleepHours ?? 0) > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/15 px-2 py-1 font-semibold tabular-nums text-indigo-200">
+                <Moon className="h-3 w-3 text-indigo-300" />
+                Sleep: {dayWorkout?.sleepHours}h
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-2 border-t border-slate-800/80 pt-2.5">
           <button

@@ -75,6 +75,12 @@ function formatSummaryMessage(summary: HealthSyncMergeSummary): string {
       `${summary.updatedStepDays} step day${summary.updatedStepDays === 1 ? '' : 's'}`,
     );
   }
+  if ((summary.updatedActiveCalorieDays ?? 0) > 0) {
+    const count = summary.updatedActiveCalorieDays ?? 0;
+    parts.push(
+      `${count} active calorie day${count === 1 ? '' : 's'}`,
+    );
+  }
   if (summary.updatedSleepDays > 0) {
     parts.push(
       `${summary.updatedSleepDays} sleep log${summary.updatedSleepDays === 1 ? '' : 's'}`,
@@ -1089,13 +1095,26 @@ export function MiFitnessSyncHub({
               </div>
 
               <p className="leading-relaxed text-slate-300">
-                Reads steps, sleep, workouts, calories, weight, and Xiaomi body
-                composition straight from Android Health Connect on your phone —{' '}
+                Reads steps, smartwatch active &amp; total calories burned, sleep,
+                workouts, weight, and Xiaomi body composition straight from Android
+                Health Connect —{' '}
                 <strong className="text-emerald-300">
                   no third-party webhook app needed
                 </strong>
-                .
+                . Synced watch calories and steps automatically apply to Today&apos;s
+                calorie budget.
               </p>
+
+              {hcStatus?.available &&
+                hcStatus.hasAnyPermission &&
+                !hcStatus.allGranted && (
+                  <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-2 text-[11px] text-cyan-200">
+                    New Health Connect permissions are available (including daily
+                    watch calories burned). Tap{' '}
+                    <strong>Grant Health Connect Permissions</strong> once, then
+                    sync again.
+                  </div>
+                )}
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] text-slate-400">Sync range:</span>
@@ -1369,6 +1388,14 @@ export function MiFitnessSyncHub({
                     {parsedImportBundle.dailySteps.length}
                   </div>
                 </div>
+                {(parsedImportBundle.dailyActiveCalories?.length ?? 0) > 0 && (
+                  <div className="rounded-lg bg-slate-900/80 p-2">
+                    <div className="text-[10px] text-slate-400">Watch Calorie Days</div>
+                    <div className="text-sm font-bold tabular-nums text-cyan-300">
+                      {parsedImportBundle.dailyActiveCalories?.length ?? 0}
+                    </div>
+                  </div>
+                )}
                 <div className="rounded-lg bg-slate-900/80 p-2">
                   <div className="text-[10px] text-slate-400">Sleep Logs</div>
                   <div className="text-sm font-bold tabular-nums text-slate-100">

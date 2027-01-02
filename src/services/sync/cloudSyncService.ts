@@ -373,9 +373,19 @@ function unionDailyMetrics(
   for (const date of allDates) {
     const l = localMetrics?.[date];
     const c = cloudMetrics?.[date];
+    const activeCaloriesKcal = Math.max(
+      l?.activeCaloriesKcal ?? 0,
+      c?.activeCaloriesKcal ?? 0,
+    );
+    const totalCaloriesBurnedKcal = Math.max(
+      l?.totalCaloriesBurnedKcal ?? 0,
+      c?.totalCaloriesBurnedKcal ?? 0,
+    );
     merged[date] = {
       waterMl: Math.max(l?.waterMl ?? 0, c?.waterMl ?? 0),
       steps: Math.max(l?.steps ?? 0, c?.steps ?? 0),
+      ...(activeCaloriesKcal > 0 ? { activeCaloriesKcal } : {}),
+      ...(totalCaloriesBurnedKcal > 0 ? { totalCaloriesBurnedKcal } : {}),
     };
   }
   return Object.keys(merged).length > 0 ? merged : undefined;

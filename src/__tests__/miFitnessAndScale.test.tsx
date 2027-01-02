@@ -1,6 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  computeDailyActivityBurn,
+  estimateStepCaloriesBurned,
+} from '../domain/nutrition';
+import {
   mergeHealthSyncBundleIntoState,
   normalizeHealthPayload,
   parseMiFitnessExportText,
@@ -13,6 +17,7 @@ import {
 } from '../domain/xiaomiScale';
 import { MiFitnessSyncHub } from '../features/integrations/MiFitnessSyncHub';
 import { ProgressView } from '../features/progress/ProgressView';
+import { TodayView } from '../features/today/TodayView';
 import { IndexedDbRepository } from '../services/storage';
 import { FitnessProvider } from '../state/FitnessContext';
 import {
@@ -465,5 +470,198 @@ describe('MiFitnessSyncHub & ProgressView Body Composition UI', () => {
     expect(screen.getByText('58.0 kg')).toBeInTheDocument();
     expect(screen.getByText('BF 19.7%')).toBeInTheDocument();
     expect(screen.getByText('Muscle 58.0 kg')).toBeInTheDocument();
+  });
+});
+
+describe('Smartwatch & Step Calorie Burn Integration', () => {
+  it('calculates daily activity burn without double-counting watch calories vs cardio or steps', () => {
+    expect(estimateStepCaloriesBurned(8000, 80)).toBe(352);
+
+    // Watch active calories supersede smaller cardio & step estimates
+    const watchPrimary = computeDailyActivityBurn({
+      watchActiveCaloriesKcal: 480,
+      cardioCaloriesKcal: 210,
+      steps: 8000,
+      bodyWeightKg: 80,
+    });
+    expect(watchPrimary.totalBurnKcal).toBe(480);
+    expect(watchPrimary.sourceLabel).toBe('Smartwatch');
+
+    // Logged cardio supersedes smaller watch active calories
+    const cardioPrimary = computeDailyActivityBurn({
+      watchActiveCaloriesKcal: 180,
+      cardioCaloriesKcal: 520,
+      steps: 6000,
+      bodyWeightKg: 80,
+    });
+    expect(cardioPrimary.totalBurnKcal).toBe(520);
+    expect(cardioPrimary.sourceLabel).toBe('Workouts');
+
+    // Steps fallback when watch only synced steps without active calories
+    const stepsFallback = computeDailyActivityBurn({
+      watchActiveCaloriesKcal: 0,
+      cardioCaloriesKcal: 0,
+      steps: 8000,
+      bodyWeightKg: 80,
+    });
+    expect(stepsFallback.totalBurnKcal).toBe(352);
+    expect(stepsFallback.sourceLabel).toBe('Steps (est.)');
+  });
+
+  it('normalizes and merges native Health Connect dailyActiveCalories & dailyTotalCalories without losing steps or water', () => {
+    const base = createInitialSeedState();
+    base.dailyMetrics = { '2027-01-02': { waterMl: 1250, steps: 2000 } };
+
+    const bundle = normalizeHealthPayload(
+      {
+        dailySteps: [{ date: '2027-01-02', steps: 9500 }],
+        dailyActiveCalories: [{ date: '2027-01-02', activeCaloriesKcal: 420 }],
+        dailyTotalCalories: [{ date: '2027-01-02', totalCaloriesBurnedKcal: 2180 }],
+        sleep: [{ date: '2027-01-02', sleepHours: 7.4 }],
+      },
+      '2027-01-02',
+      'mi_fitness_webhook',
+    );
+
+    const merged = mergeHealthSyncBundleIntoState(base, bundle);
+    expect(merged.summary.updatedStepDays).toBe(1);
+    expect(merged.summary.updatedActiveCalorieDays).toBe(1);
+    expect(merged.summary.updatedSleepDays).toBe(1);
+    expect(merged.nextState.dailyMetrics?.['2027-01-02']).toEqual({
+      waterMl: 1250,
+      steps: 9500,
+      activeCaloriesKcal: 420,
+      totalCaloriesBurnedKcal: 2180,
+    });
+  });
+
+  it('applies synced smartwatch active calories and sleep directly into TodayView Calorie Budget', async () => {
+    const storageKey = `fittrack-test-watch-today-${Date.now()}`;
+    const seed = createInitialSeedState();
+    const repo = new IndexedDbRepository({
+      localStorageKey: storageKey,
+      dbName: storageKey,
+      initialStateFactory: () => ({
+        ...seed,
+        targets: {
+          calories: 1900,
+          proteinG: 150,
+          carbsG: 180,
+          fatG: 60,
+          weekNumber: 2,
+        },
+        meals: [
+          {
+            id: 'meal-watch-1',
+            date: '2027-01-02',
+            time: '12:30',
+            name: 'Chicken Rice Bowl',
+            calories: 1000,
+            proteinG: 80,
+            carbsG: 100,
+            fatG: 25,
+            source: 'manual',
+            isCaffeinated: false,
+            createdAt: '2027-01-02T04:30:00Z',
+          },
+        ],
+        workouts: [
+          {
+            id: 'workout-watch-1',
+            date: '2027-01-02',
+            dayType: 'workday_recovery',
+            title: 'Rest & Recovery',
+            completed: false,
+            sleepHours: 7.5,
+            exercises: [],
+            cardio: [],
+          },
+        ],
+        dailyMetrics: {
+          '2027-01-02': {
+            waterMl: 1500,
+            steps: 8500,
+            activeCaloriesKcal: 420,
+            totalCaloriesBurnedKcal: 2150,
+          },
+        },
+      }),
+    });
+
+    render(
+      <FitnessProvider repository={repo} initialDate="2027-01-02">
+        <TodayView />
+      </FitnessProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Daily Macros · 2027-01-02')).toBeInTheDocument();
+    });
+
+    expect(
+      screen.getByText(/Burned 420 kcal · Net 580 kcal/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Smartwatch')).toBeInTheDocument();
+    expect(
+      screen.getByText(/1320 net kcal left · Budget 2320 kcal/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Watch Active: 420 kcal')).toBeInTheDocument();
+    expect(screen.getByText('Watch Total: 2,150 kcal')).toBeInTheDocument();
+    expect(screen.getByText('Sleep: 7.5h')).toBeInTheDocument();
+  });
+
+  it('estimates and applies step burn in TodayView when only steps are synced', async () => {
+    const storageKey = `fittrack-test-steps-burn-${Date.now()}`;
+    const seed = createInitialSeedState();
+    const repo = new IndexedDbRepository({
+      localStorageKey: storageKey,
+      dbName: storageKey,
+      initialStateFactory: () => ({
+        ...seed,
+        profile: { ...seed.profile, startWeightKg: 80 },
+        weighIns: [
+          {
+            id: 'w-steps-1',
+            date: '2027-01-02',
+            weightKg: 80,
+            isFasted: true,
+            createdAt: '2027-01-02T00:00:00Z',
+          },
+        ],
+        targets: {
+          calories: 1900,
+          proteinG: 150,
+          carbsG: 180,
+          fatG: 60,
+          weekNumber: 2,
+        },
+        meals: [],
+        workouts: [],
+        dailyMetrics: {
+          '2027-01-02': {
+            waterMl: 500,
+            steps: 8000,
+          },
+        },
+      }),
+    });
+
+    render(
+      <FitnessProvider repository={repo} initialDate="2027-01-02">
+        <TodayView />
+      </FitnessProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Daily Macros · 2027-01-02')).toBeInTheDocument();
+    });
+
+    expect(
+      screen.getByText(/Burned 352 kcal · Net -352 kcal/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Steps (est.)')).toBeInTheDocument();
+    expect(
+      screen.getByText(/~352 kcal est\. applied to budget/i),
+    ).toBeInTheDocument();
   });
 });

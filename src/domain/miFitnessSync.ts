@@ -10,6 +10,7 @@ import type {
   CardioMode,
   DailyMetrics,
   FitnessAppState,
+  HealthSyncActiveCaloriesItem,
   HealthSyncBundle,
   HealthSyncCardioItem,
   HealthSyncMergeSummary,
@@ -249,6 +250,7 @@ export function createEmptyHealthSyncBundle(
   return {
     source,
     dailySteps: [],
+    dailyActiveCalories: [],
     sleep: [],
     cardio: [],
     weighIns: [],
@@ -260,6 +262,7 @@ export function combineHealthSyncBundles(
   source: WeighInSource = 'mi_fitness_import',
 ): HealthSyncBundle {
   const stepsByDate = new Map<IsoDate, number>();
+  const activeCaloriesByDate = new Map<IsoDate, HealthSyncActiveCaloriesItem>();
   const sleepByDate = new Map<IsoDate, number>();
   const cardio: HealthSyncCardioItem[] = [];
   const weighInByDate = new Map<IsoDate, HealthSyncWeighInItem>();
@@ -268,6 +271,24 @@ export function combineHealthSyncBundles(
     for (const s of bundle.dailySteps) {
       const prev = stepsByDate.get(s.date) ?? 0;
       stepsByDate.set(s.date, Math.max(prev, Math.round(s.steps)));
+    }
+    for (const cal of bundle.dailyActiveCalories ?? []) {
+      const prev = activeCaloriesByDate.get(cal.date);
+      const nextActive = Math.max(
+        prev?.activeCaloriesKcal ?? 0,
+        Math.round(cal.activeCaloriesKcal ?? 0),
+      );
+      const nextTotal = Math.max(
+        prev?.totalCaloriesBurnedKcal ?? 0,
+        Math.round(cal.totalCaloriesBurnedKcal ?? 0),
+      );
+      if (nextActive > 0 || nextTotal > 0) {
+        activeCaloriesByDate.set(cal.date, {
+          date: cal.date,
+          ...(nextActive > 0 ? { activeCaloriesKcal: nextActive } : {}),
+          ...(nextTotal > 0 ? { totalCaloriesBurnedKcal: nextTotal } : {}),
+        });
+      }
     }
     for (const sl of bundle.sleep) {
       const prev = sleepByDate.get(sl.date) ?? 0;
@@ -294,6 +315,9 @@ export function combineHealthSyncBundles(
     dailySteps: Array.from(stepsByDate.entries())
       .map(([date, steps]) => ({ date, steps }))
       .sort((a, b) => a.date.localeCompare(b.date)),
+    dailyActiveCalories: Array.from(activeCaloriesByDate.values()).sort((a, b) =>
+      a.date.localeCompare(b.date),
+    ),
     sleep: Array.from(sleepByDate.entries())
       .map(([date, sleepHours]) => ({ date, sleepHours }))
       .sort((a, b) => a.date.localeCompare(b.date)),
@@ -308,6 +332,7 @@ export function combineHealthSyncBundles(
  * Normalizes flexible JSON payloads from:
  * - FitTrack webhook (/api/health/ingest)
  * - Android Health Connect bridge apps (Health Connect Webhook / Tasker / MacroDroid)
+ * - Native FitTrack Android Health Connect plugin
  * - AI screenshot extractor output
  */
 export function normalizeHealthPayload(
@@ -340,6 +365,82 @@ export function normalizeHealthPayload(
         bundle.dailySteps.push({
           date: normalizeIsoDate(item.date ?? item.time ?? item.startTime, topDate),
           steps: Math.round(steps),
+        });
+      }
+    }
+  }
+
+  // 1b. Direct flat & array daily active / total smartwatch calories burned
+  const directActiveKcal = toFiniteNumber(
+    raw.activeCaloriesKcal ??
+      raw.activeCalories ??
+      raw.active_calories ??
+      raw.active_calories_kcal ??
+      raw.watchActiveCaloriesKcal,
+  );
+  const directTotalKcal = toFiniteNumber(
+    raw.totalCaloriesBurnedKcal ??
+      raw.totalCaloriesBurned ??
+      raw.total_calories_burned ??
+      raw.totalCalories,
+  );
+  if (
+    (directActiveKcal !== undefined && directActiveKcal > 0) ||
+    (directTotalKcal !== undefined && directTotalKcal > 0)
+  ) {
+    bundle.dailyActiveCalories?.push({
+      date: topDate,
+      ...(directActiveKcal !== undefined && directActiveKcal > 0
+        ? { activeCaloriesKcal: Math.round(directActiveKcal) }
+        : {}),
+      ...(directTotalKcal !== undefined && directTotalKcal > 0
+        ? { totalCaloriesBurnedKcal: Math.round(directTotalKcal) }
+        : {}),
+    });
+  }
+  if (Array.isArray(raw.dailyActiveCalories)) {
+    for (const item of raw.dailyActiveCalories) {
+      if (!isRecord(item)) continue;
+      const activeKcal = toFiniteNumber(
+        item.activeCaloriesKcal ??
+          item.activeCalories ??
+          item.calories ??
+          item.kcal ??
+          item.value,
+      );
+      const totalKcal = toFiniteNumber(
+        item.totalCaloriesBurnedKcal ?? item.totalCalories,
+      );
+      if (
+        (activeKcal !== undefined && activeKcal > 0) ||
+        (totalKcal !== undefined && totalKcal > 0)
+      ) {
+        bundle.dailyActiveCalories?.push({
+          date: normalizeIsoDate(item.date ?? item.time ?? item.startTime, topDate),
+          ...(activeKcal !== undefined && activeKcal > 0
+            ? { activeCaloriesKcal: Math.round(activeKcal) }
+            : {}),
+          ...(totalKcal !== undefined && totalKcal > 0
+            ? { totalCaloriesBurnedKcal: Math.round(totalKcal) }
+            : {}),
+        });
+      }
+    }
+  }
+  if (Array.isArray(raw.dailyTotalCalories)) {
+    for (const item of raw.dailyTotalCalories) {
+      if (!isRecord(item)) continue;
+      const totalKcal = toFiniteNumber(
+        item.totalCaloriesBurnedKcal ??
+          item.totalCalories ??
+          item.calories ??
+          item.kcal ??
+          item.value,
+      );
+      if (totalKcal !== undefined && totalKcal > 0) {
+        bundle.dailyActiveCalories?.push({
+          date: normalizeIsoDate(item.date ?? item.time ?? item.startTime, topDate),
+          totalCaloriesBurnedKcal: Math.round(totalKcal),
         });
       }
     }
@@ -506,6 +607,37 @@ export function normalizeHealthPayload(
       const count = toFiniteNumber(rec.count ?? rec.steps ?? rec.value);
       if (count !== undefined && count > 0) {
         bundle.dailySteps.push({ date: recDate, steps: Math.round(count) });
+      }
+      continue;
+    }
+
+    if (
+      typeStr.includes('activecalories') ||
+      typeStr.includes('active_calories') ||
+      typeStr.includes('totalcalories') ||
+      typeStr.includes('total_calories')
+    ) {
+      const energyObj = isRecord(rec.energy) ? rec.energy : rec;
+      const kcal = toFiniteNumber(
+        energyObj.inKilocalories ??
+          rec.calories ??
+          rec.kcal ??
+          rec.activeCaloriesKcal ??
+          rec.totalCaloriesBurnedKcal ??
+          rec.value,
+      );
+      if (kcal !== undefined && kcal > 0) {
+        if (typeStr.includes('totalcalories') || typeStr.includes('total_calories')) {
+          bundle.dailyActiveCalories?.push({
+            date: recDate,
+            totalCaloriesBurnedKcal: Math.round(kcal),
+          });
+        } else {
+          bundle.dailyActiveCalories?.push({
+            date: recDate,
+            activeCaloriesKcal: Math.round(kcal),
+          });
+        }
       }
       continue;
     }
@@ -766,7 +898,7 @@ export function parseMiFitnessExportText(
         fallbackDate,
       );
 
-      // Steps
+      // Steps (and accompanying daily active calories when bundled by Mi Fitness)
       if (
         key.includes('step') ||
         (valObj && toFiniteNumber(valObj.steps) !== undefined && !key.includes('sport') && !key.includes('workout'))
@@ -776,6 +908,37 @@ export function parseMiFitnessExportText(
           : toFiniteNumber(rawValue);
         if (steps !== undefined && steps > 0) {
           bundle.dailySteps.push({ date, steps: Math.round(steps) });
+        }
+        if (valObj) {
+          const cal = toFiniteNumber(
+            valObj.calories ?? valObj.cal ?? valObj.active_calories ?? valObj.activeCalories,
+          );
+          if (cal !== undefined && cal > 0) {
+            bundle.dailyActiveCalories?.push({
+              date,
+              activeCaloriesKcal: Math.round(cal),
+            });
+          }
+        }
+        continue;
+      }
+
+      // Dedicated daily active calories row (non-sport)
+      if (
+        (key.includes('calor') || key.includes('energy')) &&
+        !key.includes('sport') &&
+        !key.includes('workout')
+      ) {
+        const cal = valObj
+          ? toFiniteNumber(
+              valObj.calories ?? valObj.cal ?? valObj.active_calories ?? valObj.value,
+            )
+          : toFiniteNumber(rawValue);
+        if (cal !== undefined && cal > 0) {
+          bundle.dailyActiveCalories?.push({
+            date,
+            activeCaloriesKcal: Math.round(cal),
+          });
         }
         continue;
       }
@@ -963,6 +1126,14 @@ export function parseMiFitnessExportText(
           estimatedCaloriesBurned: calories,
         });
       }
+    } else if (sportCalCol >= 0) {
+      const dailyCal = toFiniteNumber(row[sportCalCol]);
+      if (dailyCal !== undefined && dailyCal > 0) {
+        bundle.dailyActiveCalories?.push({
+          date,
+          activeCaloriesKcal: Math.round(dailyCal),
+        });
+      }
     }
   }
 
@@ -992,6 +1163,7 @@ export function mergeHealthSyncBundleIntoState(
     ...(state.dailyMetrics ?? {}),
   };
   let updatedStepDays = 0;
+  let updatedActiveCalorieDays = 0;
   let metricsChanged = false;
 
   for (const item of bundle.dailySteps) {
@@ -1000,10 +1172,45 @@ export function mergeHealthSyncBundleIntoState(
     const nextSteps = Math.max(prev.steps, Math.round(item.steps));
     if (nextSteps !== prev.steps || !nextDailyMetrics[item.date]) {
       nextDailyMetrics[item.date] = {
+        ...prev,
         waterMl: prev.waterMl,
         steps: nextSteps,
       };
       updatedStepDays += 1;
+      metricsChanged = true;
+    }
+  }
+
+  for (const item of bundle.dailyActiveCalories ?? []) {
+    const incomingActive =
+      item.activeCaloriesKcal !== undefined &&
+      Number.isFinite(item.activeCaloriesKcal) &&
+      item.activeCaloriesKcal > 0
+        ? Math.round(item.activeCaloriesKcal)
+        : 0;
+    const incomingTotal =
+      item.totalCaloriesBurnedKcal !== undefined &&
+      Number.isFinite(item.totalCaloriesBurnedKcal) &&
+      item.totalCaloriesBurnedKcal > 0
+        ? Math.round(item.totalCaloriesBurnedKcal)
+        : 0;
+    if (incomingActive <= 0 && incomingTotal <= 0) continue;
+
+    const prev = nextDailyMetrics[item.date] ?? { waterMl: 0, steps: 0 };
+    const nextActive = Math.max(prev.activeCaloriesKcal ?? 0, incomingActive);
+    const nextTotal = Math.max(prev.totalCaloriesBurnedKcal ?? 0, incomingTotal);
+    const activeChanged = nextActive > 0 && nextActive !== (prev.activeCaloriesKcal ?? 0);
+    const totalChanged = nextTotal > 0 && nextTotal !== (prev.totalCaloriesBurnedKcal ?? 0);
+
+    if (activeChanged || totalChanged || !nextDailyMetrics[item.date]) {
+      nextDailyMetrics[item.date] = {
+        ...prev,
+        waterMl: prev.waterMl,
+        steps: prev.steps,
+        ...(nextActive > 0 ? { activeCaloriesKcal: nextActive } : {}),
+        ...(nextTotal > 0 ? { totalCaloriesBurnedKcal: nextTotal } : {}),
+      };
+      updatedActiveCalorieDays += 1;
       metricsChanged = true;
     }
   }
@@ -1151,6 +1358,7 @@ export function mergeHealthSyncBundleIntoState(
 
   const hasChanges =
     updatedStepDays > 0 ||
+    updatedActiveCalorieDays > 0 ||
     updatedSleepDays > 0 ||
     addedWorkouts > 0 ||
     upsertedWeighIns > 0;
@@ -1170,6 +1378,7 @@ export function mergeHealthSyncBundleIntoState(
     nextState,
     summary: {
       updatedStepDays,
+      updatedActiveCalorieDays,
       updatedSleepDays,
       addedWorkouts,
       skippedDuplicateWorkouts,

@@ -105,6 +105,97 @@ export function computeRemainingMacros(
   };
 }
 
+export function estimateStepCaloriesBurned(
+  steps: number,
+  bodyWeightKg: number,
+): number {
+  if (!Number.isFinite(steps) || steps <= 0) {
+    return 0;
+  }
+  const safeWeight =
+    Number.isFinite(bodyWeightKg) && bodyWeightKg > 0 ? bodyWeightKg : 75;
+  // Standard walking expenditure: ~0.00055 kcal/step/kg (~44 kcal per 1,000 steps at 80 kg)
+  return Math.round(steps * safeWeight * 0.00055);
+}
+
+export type ActivityBurnSource = 'Smartwatch' | 'Workouts' | 'Steps (est.)';
+
+export interface DailyActivityBurnSummary {
+  totalBurnKcal: number;
+  watchActiveKcal: number;
+  cardioKcal: number;
+  stepEstimatedKcal: number;
+  sourceLabel: ActivityBurnSource | null;
+}
+
+export function computeDailyActivityBurn(input: {
+  watchActiveCaloriesKcal?: number;
+  cardioCaloriesKcal: number;
+  steps: number;
+  bodyWeightKg: number;
+}): DailyActivityBurnSummary {
+  const watchActiveKcal = Math.max(
+    0,
+    Math.round(input.watchActiveCaloriesKcal ?? 0),
+  );
+  const cardioKcal = Math.max(0, Math.round(input.cardioCaloriesKcal));
+  const stepEstimatedKcal = estimateStepCaloriesBurned(
+    input.steps,
+    input.bodyWeightKg,
+  );
+
+  // Smartwatch active calories already cover daily steps + watch-tracked workouts.
+  // Take max vs logged FitTrack cardio so we never double-count.
+  if (watchActiveKcal > 0) {
+    if (watchActiveKcal >= cardioKcal) {
+      return {
+        totalBurnKcal: watchActiveKcal,
+        watchActiveKcal,
+        cardioKcal,
+        stepEstimatedKcal,
+        sourceLabel: 'Smartwatch',
+      };
+    }
+    return {
+      totalBurnKcal: cardioKcal,
+      watchActiveKcal,
+      cardioKcal,
+      stepEstimatedKcal,
+      sourceLabel: 'Workouts',
+    };
+  }
+
+  // Fallback when watch synced steps without ActiveCaloriesBurnedRecord:
+  // use max of cardio vs step estimate to avoid double-counting walks/runs.
+  if (cardioKcal > 0 && cardioKcal >= stepEstimatedKcal) {
+    return {
+      totalBurnKcal: cardioKcal,
+      watchActiveKcal: 0,
+      cardioKcal,
+      stepEstimatedKcal,
+      sourceLabel: 'Workouts',
+    };
+  }
+
+  if (stepEstimatedKcal > 0) {
+    return {
+      totalBurnKcal: stepEstimatedKcal,
+      watchActiveKcal: 0,
+      cardioKcal,
+      stepEstimatedKcal,
+      sourceLabel: 'Steps (est.)',
+    };
+  }
+
+  return {
+    totalBurnKcal: 0,
+    watchActiveKcal: 0,
+    cardioKcal: 0,
+    stepEstimatedKcal: 0,
+    sourceLabel: null,
+  };
+}
+
 export function shouldWarnCaffeine(
   timeHHmm: string,
   isCaffeinated: boolean,

@@ -872,9 +872,23 @@ export function FitnessProvider({
       enqueueMutation(async () => {
         const current = await hydrateRepo(repo);
         const prev = current.dailyMetrics?.[date] ?? { waterMl: 0, steps: 0 };
+        const nextActive =
+          partial.activeCaloriesKcal !== undefined
+            ? Math.max(0, Math.round(partial.activeCaloriesKcal))
+            : prev.activeCaloriesKcal;
+        const nextTotal =
+          partial.totalCaloriesBurnedKcal !== undefined
+            ? Math.max(0, Math.round(partial.totalCaloriesBurnedKcal))
+            : prev.totalCaloriesBurnedKcal;
         const nextEntry: DailyMetrics = {
           waterMl: Math.max(0, Math.round(partial.waterMl ?? prev.waterMl)),
           steps: Math.max(0, Math.round(partial.steps ?? prev.steps)),
+          ...(nextActive !== undefined && nextActive > 0
+            ? { activeCaloriesKcal: nextActive }
+            : {}),
+          ...(nextTotal !== undefined && nextTotal > 0
+            ? { totalCaloriesBurnedKcal: nextTotal }
+            : {}),
         };
         const nextMetrics = {
           ...(current.dailyMetrics ?? {}),

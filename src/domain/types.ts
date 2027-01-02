@@ -255,11 +255,19 @@ export interface WeighInEntry {
 export interface DailyMetrics {
   waterMl: number;
   steps: number;
+  activeCaloriesKcal?: number;
+  totalCaloriesBurnedKcal?: number;
 }
 
 export interface HealthSyncStepsItem {
   date: IsoDate;
   steps: number;
+}
+
+export interface HealthSyncActiveCaloriesItem {
+  date: IsoDate;
+  activeCaloriesKcal?: number;
+  totalCaloriesBurnedKcal?: number;
 }
 
 export interface HealthSyncSleepItem {
@@ -291,6 +299,7 @@ export interface HealthSyncWeighInItem {
 export interface HealthSyncBundle {
   source: WeighInSource;
   dailySteps: HealthSyncStepsItem[];
+  dailyActiveCalories?: HealthSyncActiveCaloriesItem[];
   sleep: HealthSyncSleepItem[];
   cardio: HealthSyncCardioItem[];
   weighIns: HealthSyncWeighInItem[];
@@ -298,6 +307,7 @@ export interface HealthSyncBundle {
 
 export interface HealthSyncMergeSummary {
   updatedStepDays: number;
+  updatedActiveCalorieDays?: number;
   updatedSleepDays: number;
   addedWorkouts: number;
   skippedDuplicateWorkouts: number;

@@ -19,6 +19,8 @@ export interface NativeHealthConnectPermissionResult {
 
 export interface NativeHealthConnectSyncPayload {
   dailySteps?: Array<{ date: string; steps: number }>;
+  dailyActiveCalories?: Array<{ date: string; activeCaloriesKcal: number }>;
+  dailyTotalCalories?: Array<{ date: string; totalCaloriesBurnedKcal: number }>;
   sleep?: Array<{ date: string; sleepHours: number }>;
   cardio?: Array<{
     date: string;
