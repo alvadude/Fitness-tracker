@@ -76,6 +76,22 @@ function normalizeIsoDate(raw: unknown, fallbackDate: IsoDate): IsoDate {
         // Fall through
       }
     }
+    const dmySlashMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(trimmed);
+    if (dmySlashMatch) {
+      const day = Number(dmySlashMatch[1]);
+      const month = Number(dmySlashMatch[2]);
+      const year = Number(dmySlashMatch[3]);
+      // Xiaomi Home scale reports use DD/MM/YYYY HH:mm (fallback to MM/DD if second > 12)
+      const resolvedMonth = month <= 12 ? month : day;
+      const resolvedDay = month <= 12 ? day : month;
+      const candidate = `${String(year).padStart(4, '0')}-${String(resolvedMonth).padStart(2, '0')}-${String(resolvedDay).padStart(2, '0')}`;
+      try {
+        parseIsoDateLocal(candidate);
+        return candidate;
+      } catch {
+        // Fall through
+      }
+    }
     const numeric = Number(trimmed);
     if (trimmed.length >= 9 && Number.isFinite(numeric)) {
       const ms = numeric > 1e12 ? numeric : numeric * 1000;
@@ -158,10 +174,30 @@ export function sanitizeBodyComposition(
     return undefined;
   };
 
+  const pickString = (keys: string[], maxLen = 48): string | undefined => {
+    for (const key of keys) {
+      const val = raw[key];
+      if (typeof val === 'string') {
+        const cleaned = val.trim().slice(0, maxLen);
+        if (cleaned.length > 0) {
+          return cleaned;
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const bodyScore = pickRange(['bodyScore', 'body_score', 'score'], 1, 100, 0);
   const bodyFatPct = pickRange(
     ['bodyFatPct', 'body_fat_pct', 'bodyFat', 'body_fat', 'fatRate', 'bfp', 'fat_percentage'],
     2,
     80,
+    1,
+  );
+  const fatMassKg = pickRange(
+    ['fatMassKg', 'fat_mass_kg', 'fatMass', 'fat_mass'],
+    1,
+    150,
     1,
   );
   const muscleMassKg = pickRange(
@@ -170,16 +206,40 @@ export function sanitizeBodyComposition(
     140,
     1,
   );
+  const musclePct = pickRange(
+    ['musclePct', 'muscle_pct', 'musclePercentage', 'muscle_percentage'],
+    10,
+    95,
+    1,
+  );
+  const skeletalMuscleMassKg = pickRange(
+    ['skeletalMuscleMassKg', 'skeletal_muscle_mass_kg', 'skeletalMuscleMass', 'skeletal_muscle'],
+    5,
+    100,
+    1,
+  );
   const waterPct = pickRange(
     ['waterPct', 'water_pct', 'bodyWaterPct', 'body_water_pct', 'bodyWaterRate', 'water'],
     20,
     85,
     1,
   );
+  const waterMassKg = pickRange(
+    ['waterMassKg', 'water_mass_kg', 'bodyWaterMassKg', 'body_water_mass_kg', 'waterMass'],
+    10,
+    120,
+    1,
+  );
   const boneMassKg = pickRange(
-    ['boneMassKg', 'bone_mass_kg', 'boneMass', 'bone_mass', 'bone'],
+    ['boneMassKg', 'bone_mass_kg', 'boneMass', 'bone_mass', 'boneMineralContentKg', 'bone'],
     0.5,
     10,
+    1,
+  );
+  const bonePct = pickRange(
+    ['bonePct', 'bone_pct', 'boneMineralPct', 'bone_mineral_pct', 'boneMineralPercentage'],
+    1,
+    15,
     1,
   );
   const visceralFat = pickRange(
@@ -196,16 +256,37 @@ export function sanitizeBodyComposition(
   );
   const bmi = pickRange(['bmi', 'BMI'], 10, 80, 1);
   const proteinPct = pickRange(
-    ['proteinPct', 'protein_pct', 'protein', 'proteinRate'],
+    ['proteinPct', 'protein_pct', 'protein', 'proteinRate', 'proteinPercentage'],
     5,
     40,
     1,
   );
+  const proteinMassKg = pickRange(
+    ['proteinMassKg', 'protein_mass_kg', 'proteinMass', 'protein_mass'],
+    2,
+    50,
+    1,
+  );
   const leanBodyMassKg = pickRange(
-    ['leanBodyMassKg', 'lean_body_mass_kg', 'leanBodyMass', 'lean_mass', 'lbm', 'fatFreeMass'],
+    [
+      'leanBodyMassKg',
+      'lean_body_mass_kg',
+      'leanBodyMass',
+      'lean_mass',
+      'lbm',
+      'fatFreeMass',
+      'fatFreeBodyWeightKg',
+      'fat_free_body_weight',
+    ],
     15,
     150,
     1,
+  );
+  const waistHipRatio = pickRange(
+    ['waistHipRatio', 'waist_hip_ratio', 'whr', 'estimatedWaistToHipRatio'],
+    0.4,
+    2.0,
+    2,
   );
   const metabolicAge = pickRange(
     ['metabolicAge', 'metabolic_age', 'bodyAge', 'body_age'],
@@ -213,6 +294,26 @@ export function sanitizeBodyComposition(
     100,
     0,
   );
+  const bodyType = pickString(['bodyType', 'body_type'], 40);
+  const standardWeightKg = pickRange(
+    ['standardWeightKg', 'standard_weight_kg', 'standardWeight', 'idealWeightKg'],
+    25,
+    180,
+    1,
+  );
+  const weightControlKg = pickRange(
+    ['weightControlKg', 'weight_control_kg', 'weightControl'],
+    -120,
+    120,
+    1,
+  );
+  const fatControlKg = pickRange(
+    ['fatControlKg', 'fat_control_kg', 'fatControl'],
+    -120,
+    120,
+    1,
+  );
+  const muscleControl = pickString(['muscleControl', 'muscle_control'], 40);
   const impedanceOhm = pickRange(
     ['impedanceOhm', 'impedance_ohm', 'impedance', 'impedance_low'],
     100,
@@ -227,16 +328,29 @@ export function sanitizeBodyComposition(
   );
 
   const comp: BodyCompositionMetrics = {
+    ...(bodyScore !== undefined ? { bodyScore } : {}),
     ...(bodyFatPct !== undefined ? { bodyFatPct } : {}),
+    ...(fatMassKg !== undefined ? { fatMassKg } : {}),
     ...(muscleMassKg !== undefined ? { muscleMassKg } : {}),
+    ...(musclePct !== undefined ? { musclePct } : {}),
+    ...(skeletalMuscleMassKg !== undefined ? { skeletalMuscleMassKg } : {}),
     ...(waterPct !== undefined ? { waterPct } : {}),
+    ...(waterMassKg !== undefined ? { waterMassKg } : {}),
     ...(boneMassKg !== undefined ? { boneMassKg } : {}),
+    ...(bonePct !== undefined ? { bonePct } : {}),
     ...(visceralFat !== undefined ? { visceralFat } : {}),
     ...(bmrKcal !== undefined ? { bmrKcal } : {}),
     ...(bmi !== undefined ? { bmi } : {}),
     ...(proteinPct !== undefined ? { proteinPct } : {}),
+    ...(proteinMassKg !== undefined ? { proteinMassKg } : {}),
     ...(leanBodyMassKg !== undefined ? { leanBodyMassKg } : {}),
+    ...(waistHipRatio !== undefined ? { waistHipRatio } : {}),
     ...(metabolicAge !== undefined ? { metabolicAge } : {}),
+    ...(bodyType !== undefined ? { bodyType } : {}),
+    ...(standardWeightKg !== undefined ? { standardWeightKg } : {}),
+    ...(weightControlKg !== undefined ? { weightControlKg } : {}),
+    ...(fatControlKg !== undefined ? { fatControlKg } : {}),
+    ...(muscleControl !== undefined ? { muscleControl } : {}),
     ...(impedanceOhm !== undefined ? { impedanceOhm } : {}),
     ...(heartRateBpm !== undefined ? { heartRateBpm } : {}),
   };

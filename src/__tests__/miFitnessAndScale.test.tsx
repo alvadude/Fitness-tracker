@@ -10,11 +10,6 @@ import {
   parseMiFitnessExportText,
 } from '../domain/miFitnessSync';
 import { createInitialSeedState } from '../domain/seed';
-import {
-  calculateXiaomiBodyComposition,
-  parseStandardWeightPacket,
-  parseXiaomiBodyCompPacket,
-} from '../domain/xiaomiScale';
 import { MiFitnessSyncHub } from '../features/integrations/MiFitnessSyncHub';
 import { ProgressView } from '../features/progress/ProgressView';
 import { TodayView } from '../features/today/TodayView';
@@ -120,64 +115,70 @@ function createMemoryD1(): WorkerD1Database {
   };
 }
 
-describe('Xiaomi Scale BLE packet parser & BIA calculator', () => {
-  it('decodes Xiaomi Mi Body Composition Scale 2 (0x2A9C) kg packet with impedance', () => {
-    const buf = new ArrayBuffer(13);
-    const view = new DataView(buf);
-    view.setUint8(0, 0x02); // kg
-    view.setUint8(1, 0x22); // stabilized (0x20) + hasImpedance (0x02)
-    view.setUint16(2, 2027, true);
-    view.setUint8(4, 1);
-    view.setUint8(5, 2);
-    view.setUint8(6, 7);
-    view.setUint8(7, 15);
-    view.setUint8(8, 0);
-    view.setUint16(9, 485, true); // 485 Ohm
-    view.setUint16(11, 15240, true); // 15240 / 200 = 76.20 kg
+describe('Xiaomi Home Scale Body Composition Report normalization', () => {
+  it('parses DD/MM/YYYY report timestamps and preserves all Xiaomi Home scale report metrics', () => {
+    const bundle = normalizeHealthPayload(
+      {
+        date: '21/02/2026 12:36',
+        weightKg: 83.0,
+        bodyComp: {
+          bodyScore: 80,
+          bmi: 27.1,
+          bodyFatPct: 25.1,
+          fatMassKg: 20.8,
+          waterMassKg: 43.6,
+          boneMassKg: 3.3,
+          proteinMassKg: 14.6,
+          muscleMassKg: 58.9,
+          musclePct: 71,
+          waterPct: 52.5,
+          proteinPct: 17.6,
+          bonePct: 4,
+          skeletalMuscleMassKg: 31.7,
+          visceralFat: 11,
+          bmrKcal: 1714,
+          waistHipRatio: 0.8,
+          metabolicAge: 26,
+          leanBodyMassKg: 62.2,
+          bodyType: 'Obese',
+          standardWeightKg: 66.5,
+          weightControlKg: -16.5,
+          fatControlKg: -10.8,
+          muscleControl: 'Keep it up',
+        },
+      },
+      '2027-01-02',
+      'mi_fitness_screenshot',
+    );
 
-    const parsed = parseXiaomiBodyCompPacket(view);
-    expect(parsed).not.toBeNull();
-    expect(parsed?.weightKg).toBe(76.2);
-    expect(parsed?.unit).toBe('kg');
-    expect(parsed?.isStabilized).toBe(true);
-    expect(parsed?.hasImpedance).toBe(true);
-    expect(parsed?.impedanceOhm).toBe(485);
-  });
-
-  it('decodes standard Bluetooth SIG weight scale packet (0x2A9D)', () => {
-    const buf = new ArrayBuffer(3);
-    const view = new DataView(buf);
-    view.setUint8(0, 0x00); // SI kg
-    view.setUint16(1, 15000, true); // 15000 * 0.005 = 75.0 kg
-
-    const parsed = parseStandardWeightPacket(view);
-    expect(parsed).not.toBeNull();
-    expect(parsed?.weightKg).toBe(75);
-    expect(parsed?.hasImpedance).toBe(false);
-  });
-
-  it('computes physiological Xiaomi body composition metrics from weight + impedance', () => {
-    const comp = calculateXiaomiBodyComposition({
-      weightKg: 76.2,
-      impedanceOhm: 485,
-      heightCm: 175,
-      age: 29,
-      sex: 'male',
+    expect(bundle.weighIns).toHaveLength(1);
+    expect(bundle.weighIns[0].date).toBe('2026-02-21');
+    expect(bundle.weighIns[0].weightKg).toBe(83);
+    expect(bundle.weighIns[0].bodyComp).toEqual({
+      bodyScore: 80,
+      bmi: 27.1,
+      bodyFatPct: 25.1,
+      fatMassKg: 20.8,
+      waterMassKg: 43.6,
+      boneMassKg: 3.3,
+      proteinMassKg: 14.6,
+      muscleMassKg: 58.9,
+      musclePct: 71,
+      waterPct: 52.5,
+      proteinPct: 17.6,
+      bonePct: 4,
+      skeletalMuscleMassKg: 31.7,
+      visceralFat: 11,
+      bmrKcal: 1714,
+      waistHipRatio: 0.8,
+      metabolicAge: 26,
+      leanBodyMassKg: 62.2,
+      bodyType: 'Obese',
+      standardWeightKg: 66.5,
+      weightControlKg: -16.5,
+      fatControlKg: -10.8,
+      muscleControl: 'Keep it up',
     });
-
-    expect(comp.bmi).toBeCloseTo(24.9, 1);
-    expect(comp.bodyFatPct).toBeGreaterThan(10);
-    expect(comp.bodyFatPct).toBeLessThan(35);
-    expect(comp.muscleMassKg).toBeGreaterThan(45);
-    expect(comp.muscleMassKg).toBeLessThan(70);
-    expect(comp.waterPct).toBeGreaterThan(45);
-    expect(comp.boneMassKg).toBeGreaterThan(2);
-    expect(comp.visceralFat).toBeGreaterThanOrEqual(1);
-    expect(comp.bmrKcal).toBeGreaterThan(1300);
-    expect(comp.proteinPct).toBeGreaterThan(10);
-    expect(comp.leanBodyMassKg).toBeGreaterThan(50);
-    expect(comp.metabolicAge).toBeGreaterThanOrEqual(15);
-    expect(comp.impedanceOhm).toBe(485);
   });
 });
 
@@ -427,8 +428,124 @@ describe('Cloudflare Worker Health Connect webhook & screenshot endpoints', () =
 });
 
 describe('MiFitnessSyncHub & ProgressView Body Composition UI', () => {
-  it('imports a Mi Fitness CSV export and displays Body Composition metrics in ProgressView', async () => {
-    const storageKey = `fittrack-test-mifit-${Date.now()}`;
+  it('uploads a Xiaomi Home scale report image and displays all report metrics in ProgressView without BLE/webhook clutter', async () => {
+    const storageKey = `fittrack-test-scale-report-${Date.now()}`;
+    const seed = createInitialSeedState();
+    const repo = new IndexedDbRepository({
+      localStorageKey: storageKey,
+      dbName: storageKey,
+      initialStateFactory: () => ({
+        ...seed,
+        profile: { ...seed.profile, targetWeightKg: 66.2 },
+        settings: { ...seed.settings, geminiApiEndpointMode: 'proxy' },
+      }),
+    });
+
+    const origCreateObjectUrl = URL.createObjectURL;
+    const origRevokeObjectUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:mock-report');
+    URL.revokeObjectURL = vi.fn();
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          extracted: {
+            date: '2026-02-21',
+            weightKg: 83.0,
+            bodyComp: {
+              bodyScore: 80,
+              bmi: 27.1,
+              bodyFatPct: 25.1,
+              fatMassKg: 20.8,
+              waterMassKg: 43.6,
+              boneMassKg: 3.3,
+              proteinMassKg: 14.6,
+              muscleMassKg: 58.9,
+              musclePct: 71,
+              waterPct: 52.5,
+              proteinPct: 17.6,
+              bonePct: 4,
+              skeletalMuscleMassKg: 31.7,
+              visceralFat: 11,
+              bmrKcal: 1714,
+              waistHipRatio: 0.8,
+              metabolicAge: 26,
+              leanBodyMassKg: 62.2,
+              bodyType: 'Obese',
+              standardWeightKg: 66.5,
+              weightControlKg: -16.5,
+              fatControlKg: -10.8,
+              muscleControl: 'Keep it up',
+            },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    try {
+      render(
+        <FitnessProvider repository={repo} initialDate="2027-01-02">
+          <MiFitnessSyncHub initialTab="report" />
+          <ProgressView />
+        </FitnessProvider>,
+      );
+
+      // Wait for FitnessProvider to finish hydrating proxy mode
+      await screen.findByText('66.2 kg');
+
+      // Unneeded BLE / third-party webhook controls are removed
+      expect(screen.queryByText(/Connect Scale \(BLE\)/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Scale BLE/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Test Webhook/i)).not.toBeInTheDocument();
+
+      const fileInput = screen.getByLabelText(
+        'Upload Scale Report Image',
+      ) as HTMLInputElement;
+      const reportFile = new File(['fake-png'], 'xiaomi_scale_report.png', {
+        type: 'image/png',
+      });
+      fireEvent.change(fileInput, { target: { files: [reportFile] } });
+
+      const saveBtn = await screen.findByRole('button', {
+        name: /Save Scale Report to FitTrack/i,
+      });
+      fireEvent.click(saveBtn);
+
+      await waitFor(() => {
+        expect(screen.getByText(/Synced 1 scale report/i)).toBeInTheDocument();
+      });
+
+      // ProgressView Body Composition card reflects full Xiaomi Home scale report
+      expect(screen.getByText('Score 80/100')).toBeInTheDocument();
+      expect(screen.getByText('Obese')).toBeInTheDocument();
+      expect(screen.getByText('25.1%')).toBeInTheDocument();
+      expect(screen.getByText('20.8 kg')).toBeInTheDocument();
+      expect(screen.getByText('58.9 kg')).toBeInTheDocument();
+      expect(screen.getByText('31.7 kg')).toBeInTheDocument();
+      expect(screen.getByText('52.5%')).toBeInTheDocument();
+      expect(screen.getByText('43.6 kg')).toBeInTheDocument();
+      expect(screen.getByText('17.6%')).toBeInTheDocument();
+      expect(screen.getByText('14.6 kg')).toBeInTheDocument();
+      expect(screen.getByText('3.3 kg')).toBeInTheDocument();
+      expect(screen.getByText('62.2 kg')).toBeInTheDocument();
+      expect(screen.getByText('1714 kcal')).toBeInTheDocument();
+      expect(screen.getByText('0.80')).toBeInTheDocument();
+      expect(screen.getByText('26y')).toBeInTheDocument();
+      expect(screen.getByText('66.5 kg')).toBeInTheDocument();
+      expect(screen.getByText('-16.5 kg')).toBeInTheDocument();
+      expect(screen.getByText('-10.8 kg')).toBeInTheDocument();
+      expect(screen.getByText('Keep it up')).toBeInTheDocument();
+    } finally {
+      fetchSpy.mockRestore();
+      URL.createObjectURL = origCreateObjectUrl;
+      URL.revokeObjectURL = origRevokeObjectUrl;
+    }
+  });
+
+  it('still supports optional Mi Fitness CSV export import inside Mi Fitness Watch tab', async () => {
+    const storageKey = `fittrack-test-mifit-csv-${Date.now()}`;
     const repo = new IndexedDbRepository({
       localStorageKey: storageKey,
       dbName: storageKey,
@@ -436,7 +553,7 @@ describe('MiFitnessSyncHub & ProgressView Body Composition UI', () => {
 
     render(
       <FitnessProvider repository={repo} initialDate="2027-01-02">
-        <MiFitnessSyncHub initialTab="import" cloudSyncCode="ft-demo-1234" />
+        <MiFitnessSyncHub initialTab="health_connect" />
         <ProgressView />
       </FitnessProvider>,
     );
@@ -465,7 +582,6 @@ describe('MiFitnessSyncHub & ProgressView Body Composition UI', () => {
       expect(screen.getByText(/Synced 1 step day/i)).toBeInTheDocument();
     });
 
-    // ProgressView Body Composition card + Weigh-In History badges reflect imported Xiaomi scale data
     expect(screen.getByText('19.7%')).toBeInTheDocument();
     expect(screen.getByText('58.0 kg')).toBeInTheDocument();
     expect(screen.getByText('BF 19.7%')).toBeInTheDocument();

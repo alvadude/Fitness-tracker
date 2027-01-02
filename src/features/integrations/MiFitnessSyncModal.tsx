@@ -2,6 +2,7 @@ import { Modal } from '../../components/Modal';
 import type { HealthSyncMergeSummary } from '../../domain/types';
 import {
   MiFitnessSyncHub,
+  type MiFitnessHubMode,
   type MiFitnessHubTab,
 } from './MiFitnessSyncHub';
 
@@ -9,29 +10,29 @@ export interface MiFitnessSyncModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialTab?: MiFitnessHubTab;
-  cloudSyncCode?: string;
-  activeProfileId?: string;
+  mode?: MiFitnessHubMode;
   onSyncApplied?: (summary: HealthSyncMergeSummary) => void;
 }
 
 export function MiFitnessSyncModal({
   isOpen,
   onClose,
-  initialTab = 'scale',
-  cloudSyncCode,
-  activeProfileId,
+  initialTab = 'report',
+  mode = 'both',
   onSyncApplied,
 }: MiFitnessSyncModalProps) {
+  const title =
+    mode === 'report_only'
+      ? 'Upload Scale Report'
+      : mode === 'watch_only'
+        ? 'Mi Fitness Watch Sync'
+        : 'Mi Fitness & Scale Report';
+
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title="Mi Fitness & Xiaomi Scale Sync"
-    >
+    <Modal isOpen={isOpen} onClose={onClose} title={title}>
       <MiFitnessSyncHub
         initialTab={initialTab}
-        cloudSyncCode={cloudSyncCode}
-        activeProfileId={activeProfileId}
+        mode={mode}
         onSyncApplied={onSyncApplied}
       />
     </Modal>

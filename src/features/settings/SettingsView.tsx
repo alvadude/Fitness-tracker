@@ -120,7 +120,6 @@ export interface SettingsViewProps {
 }
 
 export function SettingsView({
-  activeProfileId = 'default',
   activeProfileName,
   isSeededDefaultProfile = true,
   onOpenProfileSwitcher,
@@ -1039,22 +1038,19 @@ export function SettingsView({
         </div>
       )}
 
-      {/* 0c. Mi Fitness & Xiaomi Body Composition Scale Sync */}
+      {/* 0c. Mi Fitness Watch & Scale Report */}
       <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
-            Mi Fitness &amp; Xiaomi Scale Sync
+            Mi Fitness Watch &amp; Scale Report
           </h2>
           <p className="text-[11px] text-slate-400">
-            Connect your Xiaomi Body Composition Scale over Bluetooth, scan Mi
-            Fitness or scale screenshots with AI, auto-sync via Android Health
-            Connect webhook, or import Xiaomi export files.
+            Sync steps, watch calories, sleep, and workouts from Mi Fitness via
+            Health Connect, or upload your scale body composition report image.
           </p>
         </div>
         <MiFitnessSyncHub
-          initialTab={isNativeHealthConnectSupported() ? 'webhook' : 'scale'}
-          cloudSyncCode={cloudSync?.syncCode ?? ''}
-          activeProfileId={activeProfileId}
+          initialTab={isNativeHealthConnectSupported() ? 'health_connect' : 'report'}
         />
       </div>
 

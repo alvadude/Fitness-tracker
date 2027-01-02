@@ -1,4 +1,4 @@
-import { Bluetooth, Camera, Scale } from 'lucide-react';
+import { Upload } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AdherenceBarChart } from '../../components/AdherenceBarChart';
 import { WeightTrendChart } from '../../components/WeightTrendChart';
@@ -23,7 +23,6 @@ import {
   loadProfiles,
 } from '../../services/storage';
 import { useFitness } from '../../state/FitnessContext';
-import type { MiFitnessHubTab } from '../integrations/MiFitnessSyncHub';
 import { MiFitnessSyncModal } from '../integrations/MiFitnessSyncModal';
 import { WeeklyReportCard } from './WeeklyReportCard';
 import { WeighInModal } from './WeighInModal';
@@ -36,8 +35,6 @@ export interface ProgressViewProps {
 
 export function ProgressView({
   now,
-  cloudSyncCode = '',
-  activeProfileId = 'default',
 }: ProgressViewProps = {}) {
   const {
     state,
@@ -52,7 +49,6 @@ export function ProgressView({
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [editingEntry, setEditingEntry] = useState<WeighInEntry | null>(null);
   const [scaleSyncOpen, setScaleSyncOpen] = useState<boolean>(false);
-  const [scaleSyncTab, setScaleSyncTab] = useState<MiFitnessHubTab>('scale');
   const [bannerDismissedForDate, setBannerDismissedForDate] = useState<
     string | null
   >(null);
@@ -293,14 +289,11 @@ export function ProgressView({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => {
-                setScaleSyncTab('scale');
-                setScaleSyncOpen(true);
-              }}
+              onClick={() => setScaleSyncOpen(true)}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/25"
             >
-              <Scale className="h-3.5 w-3.5" />
-              Xiaomi Scale
+              <Upload className="h-3.5 w-3.5" />
+              Upload Report
             </button>
             <button
               type="button"
@@ -340,7 +333,7 @@ export function ProgressView({
         />
       </div>
 
-      {/* Xiaomi Body Composition Card */}
+      {/* Scale Body Composition Card */}
       <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -349,143 +342,243 @@ export function ProgressView({
             </h2>
             <p className="text-[11px] text-slate-400">
               {latestBodyCompEntry
-                ? `Latest Xiaomi scale reading · ${latestBodyCompEntry.date}`
-                : 'Connect your Xiaomi Body Composition Scale or scan a scale report'}
+                ? `Latest scale report · ${latestBodyCompEntry.date}`
+                : 'Upload your scale body composition report to track every metric'}
             </p>
           </div>
+          {latestBodyCompEntry?.bodyComp && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {latestBodyCompEntry.bodyComp.bodyScore !== undefined && (
+                <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-emerald-300">
+                  Score {latestBodyCompEntry.bodyComp.bodyScore}/100
+                </span>
+              )}
+              {latestBodyCompEntry.bodyComp.bodyType && (
+                <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                  {latestBodyCompEntry.bodyComp.bodyType}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {latestBodyCompEntry?.bodyComp ? (
-          <div className="grid grid-cols-3 gap-2 text-center">
-            {latestBodyCompEntry.bodyComp.bodyFatPct !== undefined && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
-                <div className="text-[10px] text-slate-400">Body Fat</div>
-                <div className="text-sm font-semibold tabular-nums text-amber-300">
-                  {latestBodyCompEntry.bodyComp.bodyFatPct.toFixed(1)}%
-                </div>
-                {previousBodyCompEntry?.bodyComp?.bodyFatPct !== undefined && (
-                  <div className="text-[10px] tabular-nums text-slate-400">
-                    {(
-                      latestBodyCompEntry.bodyComp.bodyFatPct -
-                      previousBodyCompEntry.bodyComp.bodyFatPct
-                    ) >= 0
-                      ? '+'
-                      : ''}
-                    {(
-                      latestBodyCompEntry.bodyComp.bodyFatPct -
-                      previousBodyCompEntry.bodyComp.bodyFatPct
-                    ).toFixed(1)}
-                    %
+          <>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              {latestBodyCompEntry.bodyComp.bodyFatPct !== undefined && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                  <div className="text-[10px] text-slate-400">Body Fat</div>
+                  <div className="text-sm font-semibold tabular-nums text-amber-300">
+                    {latestBodyCompEntry.bodyComp.bodyFatPct.toFixed(1)}%
                   </div>
-                )}
-              </div>
-            )}
-            {latestBodyCompEntry.bodyComp.muscleMassKg !== undefined && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
-                <div className="text-[10px] text-slate-400">Muscle Mass</div>
-                <div className="text-sm font-semibold tabular-nums text-emerald-300">
-                  {latestBodyCompEntry.bodyComp.muscleMassKg.toFixed(1)} kg
+                  {latestBodyCompEntry.bodyComp.fatMassKg !== undefined && (
+                    <div className="text-[10px] tabular-nums text-slate-400">
+                      {latestBodyCompEntry.bodyComp.fatMassKg.toFixed(1)} kg
+                    </div>
+                  )}
+                  {previousBodyCompEntry?.bodyComp?.bodyFatPct !== undefined && (
+                    <div className="text-[10px] tabular-nums text-slate-400">
+                      {latestBodyCompEntry.bodyComp.bodyFatPct -
+                        previousBodyCompEntry.bodyComp.bodyFatPct >=
+                      0
+                        ? '+'
+                        : ''}
+                      {(
+                        latestBodyCompEntry.bodyComp.bodyFatPct -
+                        previousBodyCompEntry.bodyComp.bodyFatPct
+                      ).toFixed(1)}
+                      %
+                    </div>
+                  )}
                 </div>
-                {previousBodyCompEntry?.bodyComp?.muscleMassKg !== undefined && (
-                  <div className="text-[10px] tabular-nums text-slate-400">
-                    {(
-                      latestBodyCompEntry.bodyComp.muscleMassKg -
-                      previousBodyCompEntry.bodyComp.muscleMassKg
-                    ) >= 0
-                      ? '+'
-                      : ''}
-                    {(
-                      latestBodyCompEntry.bodyComp.muscleMassKg -
-                      previousBodyCompEntry.bodyComp.muscleMassKg
-                    ).toFixed(1)}{' '}
-                    kg
+              )}
+              {latestBodyCompEntry.bodyComp.muscleMassKg !== undefined && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                  <div className="text-[10px] text-slate-400">Muscle Mass</div>
+                  <div className="text-sm font-semibold tabular-nums text-emerald-300">
+                    {latestBodyCompEntry.bodyComp.muscleMassKg.toFixed(1)} kg
                   </div>
-                )}
-              </div>
-            )}
-            {latestBodyCompEntry.bodyComp.waterPct !== undefined && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
-                <div className="text-[10px] text-slate-400">Body Water</div>
-                <div className="text-sm font-semibold tabular-nums text-cyan-300">
-                  {latestBodyCompEntry.bodyComp.waterPct.toFixed(1)}%
+                  {latestBodyCompEntry.bodyComp.musclePct !== undefined && (
+                    <div className="text-[10px] tabular-nums text-slate-400">
+                      {latestBodyCompEntry.bodyComp.musclePct.toFixed(1).replace(/\.0$/, '')}%
+                    </div>
+                  )}
+                  {previousBodyCompEntry?.bodyComp?.muscleMassKg !== undefined && (
+                    <div className="text-[10px] tabular-nums text-slate-400">
+                      {latestBodyCompEntry.bodyComp.muscleMassKg -
+                        previousBodyCompEntry.bodyComp.muscleMassKg >=
+                      0
+                        ? '+'
+                        : ''}
+                      {(
+                        latestBodyCompEntry.bodyComp.muscleMassKg -
+                        previousBodyCompEntry.bodyComp.muscleMassKg
+                      ).toFixed(1)}{' '}
+                      kg
+                    </div>
+                  )}
+                </div>
+              )}
+              {latestBodyCompEntry.bodyComp.skeletalMuscleMassKg !== undefined && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                  <div className="text-[10px] text-slate-400">Skeletal Muscle</div>
+                  <div className="text-sm font-semibold tabular-nums text-emerald-200">
+                    {latestBodyCompEntry.bodyComp.skeletalMuscleMassKg.toFixed(1)} kg
+                  </div>
+                </div>
+              )}
+              {latestBodyCompEntry.bodyComp.waterPct !== undefined && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                  <div className="text-[10px] text-slate-400">Body Water</div>
+                  <div className="text-sm font-semibold tabular-nums text-cyan-300">
+                    {latestBodyCompEntry.bodyComp.waterPct.toFixed(1)}%
+                  </div>
+                  {latestBodyCompEntry.bodyComp.waterMassKg !== undefined && (
+                    <div className="text-[10px] tabular-nums text-slate-400">
+                      {latestBodyCompEntry.bodyComp.waterMassKg.toFixed(1)} kg
+                    </div>
+                  )}
+                </div>
+              )}
+              {latestBodyCompEntry.bodyComp.proteinPct !== undefined && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                  <div className="text-[10px] text-slate-400">Protein</div>
+                  <div className="text-sm font-semibold tabular-nums text-slate-100">
+                    {latestBodyCompEntry.bodyComp.proteinPct.toFixed(1)}%
+                  </div>
+                  {latestBodyCompEntry.bodyComp.proteinMassKg !== undefined && (
+                    <div className="text-[10px] tabular-nums text-slate-400">
+                      {latestBodyCompEntry.bodyComp.proteinMassKg.toFixed(1)} kg
+                    </div>
+                  )}
+                </div>
+              )}
+              {latestBodyCompEntry.bodyComp.boneMassKg !== undefined && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                  <div className="text-[10px] text-slate-400">Bone Mineral</div>
+                  <div className="text-sm font-semibold tabular-nums text-slate-100">
+                    {latestBodyCompEntry.bodyComp.boneMassKg.toFixed(1)} kg
+                  </div>
+                  {latestBodyCompEntry.bodyComp.bonePct !== undefined && (
+                    <div className="text-[10px] tabular-nums text-slate-400">
+                      {latestBodyCompEntry.bodyComp.bonePct.toFixed(1).replace(/\.0$/, '')}%
+                    </div>
+                  )}
+                </div>
+              )}
+              {latestBodyCompEntry.bodyComp.leanBodyMassKg !== undefined && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                  <div className="text-[10px] text-slate-400">Fat-Free Weight</div>
+                  <div className="text-sm font-semibold tabular-nums text-slate-100">
+                    {latestBodyCompEntry.bodyComp.leanBodyMassKg.toFixed(1)} kg
+                  </div>
+                </div>
+              )}
+              {latestBodyCompEntry.bodyComp.visceralFat !== undefined && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                  <div className="text-[10px] text-slate-400">Visceral Fat</div>
+                  <div
+                    className={`text-sm font-semibold tabular-nums ${
+                      latestBodyCompEntry.bodyComp.visceralFat >= 10
+                        ? 'text-amber-300'
+                        : 'text-slate-100'
+                    }`}
+                  >
+                    {latestBodyCompEntry.bodyComp.visceralFat}
+                  </div>
+                </div>
+              )}
+              {latestBodyCompEntry.bodyComp.bmrKcal !== undefined && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                  <div className="text-[10px] text-slate-400">BMR</div>
+                  <div className="text-sm font-semibold tabular-nums text-slate-100">
+                    {latestBodyCompEntry.bodyComp.bmrKcal} kcal
+                  </div>
+                </div>
+              )}
+              {latestBodyCompEntry.bodyComp.bmi !== undefined && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                  <div className="text-[10px] text-slate-400">BMI</div>
+                  <div className="text-sm font-semibold tabular-nums text-slate-100">
+                    {latestBodyCompEntry.bodyComp.bmi.toFixed(1)}
+                  </div>
+                </div>
+              )}
+              {latestBodyCompEntry.bodyComp.waistHipRatio !== undefined && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                  <div className="text-[10px] text-slate-400">Waist-to-Hip</div>
+                  <div className="text-sm font-semibold tabular-nums text-slate-100">
+                    {latestBodyCompEntry.bodyComp.waistHipRatio.toFixed(2)}
+                  </div>
+                </div>
+              )}
+              {latestBodyCompEntry.bodyComp.metabolicAge !== undefined && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                  <div className="text-[10px] text-slate-400">Body Age</div>
+                  <div className="text-sm font-semibold tabular-nums text-slate-100">
+                    {latestBodyCompEntry.bodyComp.metabolicAge}y
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {(latestBodyCompEntry.bodyComp.standardWeightKg !== undefined ||
+              latestBodyCompEntry.bodyComp.weightControlKg !== undefined ||
+              latestBodyCompEntry.bodyComp.fatControlKg !== undefined ||
+              latestBodyCompEntry.bodyComp.muscleControl !== undefined) && (
+              <div className="space-y-2 rounded-xl border border-slate-800/90 bg-slate-950/60 p-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  Scale Weight Suggestions
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  {latestBodyCompEntry.bodyComp.standardWeightKg !== undefined && (
+                    <div className="flex items-center justify-between rounded-lg bg-slate-900/80 px-2.5 py-1.5">
+                      <span className="text-slate-400">Standard</span>
+                      <span className="font-semibold tabular-nums text-slate-100">
+                        {latestBodyCompEntry.bodyComp.standardWeightKg.toFixed(1)} kg
+                      </span>
+                    </div>
+                  )}
+                  {latestBodyCompEntry.bodyComp.weightControlKg !== undefined && (
+                    <div className="flex items-center justify-between rounded-lg bg-slate-900/80 px-2.5 py-1.5">
+                      <span className="text-slate-400">Weight ctrl</span>
+                      <span className="font-semibold tabular-nums text-cyan-300">
+                        {latestBodyCompEntry.bodyComp.weightControlKg > 0 ? '+' : ''}
+                        {latestBodyCompEntry.bodyComp.weightControlKg.toFixed(1)} kg
+                      </span>
+                    </div>
+                  )}
+                  {latestBodyCompEntry.bodyComp.fatControlKg !== undefined && (
+                    <div className="flex items-center justify-between rounded-lg bg-slate-900/80 px-2.5 py-1.5">
+                      <span className="text-slate-400">Fat ctrl</span>
+                      <span className="font-semibold tabular-nums text-amber-300">
+                        {latestBodyCompEntry.bodyComp.fatControlKg > 0 ? '+' : ''}
+                        {latestBodyCompEntry.bodyComp.fatControlKg.toFixed(1)} kg
+                      </span>
+                    </div>
+                  )}
+                  {latestBodyCompEntry.bodyComp.muscleControl !== undefined && (
+                    <div className="flex items-center justify-between rounded-lg bg-slate-900/80 px-2.5 py-1.5">
+                      <span className="text-slate-400">Muscle ctrl</span>
+                      <span className="font-semibold text-emerald-300">
+                        {latestBodyCompEntry.bodyComp.muscleControl}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
-            {latestBodyCompEntry.bodyComp.visceralFat !== undefined && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
-                <div className="text-[10px] text-slate-400">Visceral Fat</div>
-                <div className="text-sm font-semibold tabular-nums text-slate-100">
-                  {latestBodyCompEntry.bodyComp.visceralFat}
-                </div>
-              </div>
-            )}
-            {latestBodyCompEntry.bodyComp.boneMassKg !== undefined && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
-                <div className="text-[10px] text-slate-400">Bone Mass</div>
-                <div className="text-sm font-semibold tabular-nums text-slate-100">
-                  {latestBodyCompEntry.bodyComp.boneMassKg.toFixed(1)} kg
-                </div>
-              </div>
-            )}
-            {latestBodyCompEntry.bodyComp.bmrKcal !== undefined && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
-                <div className="text-[10px] text-slate-400">BMR</div>
-                <div className="text-sm font-semibold tabular-nums text-slate-100">
-                  {latestBodyCompEntry.bodyComp.bmrKcal} kcal
-                </div>
-              </div>
-            )}
-            {latestBodyCompEntry.bodyComp.bmi !== undefined && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
-                <div className="text-[10px] text-slate-400">BMI</div>
-                <div className="text-sm font-semibold tabular-nums text-slate-100">
-                  {latestBodyCompEntry.bodyComp.bmi.toFixed(1)}
-                </div>
-              </div>
-            )}
-            {latestBodyCompEntry.bodyComp.proteinPct !== undefined && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
-                <div className="text-[10px] text-slate-400">Protein</div>
-                <div className="text-sm font-semibold tabular-nums text-slate-100">
-                  {latestBodyCompEntry.bodyComp.proteinPct.toFixed(1)}%
-                </div>
-              </div>
-            )}
-            {latestBodyCompEntry.bodyComp.metabolicAge !== undefined && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
-                <div className="text-[10px] text-slate-400">Body Age</div>
-                <div className="text-sm font-semibold tabular-nums text-slate-100">
-                  {latestBodyCompEntry.bodyComp.metabolicAge}y
-                </div>
-              </div>
-            )}
-          </div>
+          </>
         ) : null}
 
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setScaleSyncTab('scale');
-              setScaleSyncOpen(true);
-            }}
-            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/25"
-          >
-            <Bluetooth className="h-3.5 w-3.5" />
-            Connect Scale (BLE)
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setScaleSyncTab('screenshot');
-              setScaleSyncOpen(true);
-            }}
-            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25"
-          >
-            <Camera className="h-3.5 w-3.5" />
-            Scan Scale Report
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setScaleSyncOpen(true)}
+          className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25"
+        >
+          <Upload className="h-3.5 w-3.5" />
+          Upload Scale Report
+        </button>
       </div>
 
       {/* Automated Weekly Report Card */}
@@ -772,9 +865,8 @@ export function ProgressView({
       <MiFitnessSyncModal
         isOpen={scaleSyncOpen}
         onClose={() => setScaleSyncOpen(false)}
-        initialTab={scaleSyncTab}
-        cloudSyncCode={cloudSyncCode}
-        activeProfileId={activeProfileId}
+        mode="report_only"
+        initialTab="report"
       />
     </section>
   );

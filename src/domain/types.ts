@@ -225,16 +225,29 @@ export type WeighInSource =
   | 'mi_fitness_screenshot';
 
 export interface BodyCompositionMetrics {
+  bodyScore?: number;
   bodyFatPct?: number;
+  fatMassKg?: number;
   muscleMassKg?: number;
+  musclePct?: number;
+  skeletalMuscleMassKg?: number;
   waterPct?: number;
+  waterMassKg?: number;
   boneMassKg?: number;
+  bonePct?: number;
   visceralFat?: number;
   bmrKcal?: number;
   bmi?: number;
   proteinPct?: number;
+  proteinMassKg?: number;
   leanBodyMassKg?: number;
+  waistHipRatio?: number;
   metabolicAge?: number;
+  bodyType?: string;
+  standardWeightKg?: number;
+  weightControlKg?: number;
+  fatControlKg?: number;
+  muscleControl?: string;
   impedanceOhm?: number;
   heartRateBpm?: number;
 }

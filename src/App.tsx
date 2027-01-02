@@ -35,10 +35,6 @@ import {
   syncNativeHealthConnectData,
 } from './services/native/healthConnectBridge';
 import {
-  acknowledgeHealthRecords,
-  pullPendingHealthRecords,
-} from './services/sync/healthIngestService';
-import {
   createNewProfileWithState,
   createRepositoryForProfile,
   deleteProfileFromRegistry,
@@ -150,35 +146,8 @@ function AppShell({
     async (codeOverride?: string) => {
       await onRunCloudSync(codeOverride);
       await reloadFromStorage();
-      const effectiveCode = (codeOverride ?? cloudSyncCode).trim();
-      if (!hasCustomRepository && effectiveCode.length >= 6) {
-        try {
-          const pulled = await pullPendingHealthRecords({
-            syncCode: effectiveCode,
-            profileId: activeProfileId,
-            fallbackDate: formatIsoDateLocal(new Date()),
-          });
-          if (pulled.recordIds.length > 0) {
-            await applyHealthSyncBundle(pulled.bundle);
-            await acknowledgeHealthRecords({
-              syncCode: effectiveCode,
-              profileId: activeProfileId,
-              recordIds: pulled.recordIds,
-            });
-          }
-        } catch {
-          // Non-fatal: webhook pull failure should not block normal cloud sync
-        }
-      }
     },
-    [
-      onRunCloudSync,
-      reloadFromStorage,
-      cloudSyncCode,
-      hasCustomRepository,
-      activeProfileId,
-      applyHealthSyncBundle,
-    ],
+    [onRunCloudSync, reloadFromStorage],
   );
 
   // Automatic background cloud sync on launch, focus, online & visibility (only when sync code is set and no custom test repo is injected)

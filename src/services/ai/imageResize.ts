@@ -10,6 +10,9 @@ export interface ResizedImageResult {
 
 export interface ResizeImageOptions {
   maxDimension?: number;
+  maxWidth?: number;
+  maxHeight?: number;
+  preserveTallReport?: boolean;
   quality?: number;
   timeoutMs?: number;
 }
@@ -195,7 +198,22 @@ export async function resizeImageForAi(
       return fallbackResult;
     }
 
-    const scale = Math.min(1, maxDimension / Math.max(srcWidth, srcHeight));
+    let scale: number;
+    if (options.maxWidth || options.maxHeight) {
+      const wLimit =
+        options.maxWidth && options.maxWidth > 0 ? options.maxWidth : Infinity;
+      const hLimit =
+        options.maxHeight && options.maxHeight > 0
+          ? options.maxHeight
+          : Infinity;
+      scale = Math.min(1, wLimit / srcWidth, hLimit / srcHeight);
+    } else if (options.preserveTallReport && srcHeight / srcWidth > 2) {
+      // Scrolling scale reports (e.g. Xiaomi Home S400 ~1:6 ratio) become unreadable
+      // if bounded by 1024px height; keep readable width up to 1080px and height up to 5200px.
+      scale = Math.min(1, 1080 / srcWidth, 5200 / srcHeight);
+    } else {
+      scale = Math.min(1, maxDimension / Math.max(srcWidth, srcHeight));
+    }
     const targetWidth = Math.max(1, Math.round(srcWidth * scale));
     const targetHeight = Math.max(1, Math.round(srcHeight * scale));
 

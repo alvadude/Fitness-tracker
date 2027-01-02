@@ -102,16 +102,29 @@ const HEALTH_SCREENSHOT_RESPONSE_SCHEMA = {
     bodyComp: {
       type: 'OBJECT',
       properties: {
+        bodyScore: { type: 'NUMBER' },
         bodyFatPct: { type: 'NUMBER' },
+        fatMassKg: { type: 'NUMBER' },
         muscleMassKg: { type: 'NUMBER' },
+        musclePct: { type: 'NUMBER' },
+        skeletalMuscleMassKg: { type: 'NUMBER' },
         waterPct: { type: 'NUMBER' },
+        waterMassKg: { type: 'NUMBER' },
         boneMassKg: { type: 'NUMBER' },
+        bonePct: { type: 'NUMBER' },
         visceralFat: { type: 'NUMBER' },
         bmrKcal: { type: 'NUMBER' },
         bmi: { type: 'NUMBER' },
         proteinPct: { type: 'NUMBER' },
+        proteinMassKg: { type: 'NUMBER' },
         leanBodyMassKg: { type: 'NUMBER' },
+        waistHipRatio: { type: 'NUMBER' },
         metabolicAge: { type: 'NUMBER' },
+        bodyType: { type: 'STRING' },
+        standardWeightKg: { type: 'NUMBER' },
+        weightControlKg: { type: 'NUMBER' },
+        fatControlKg: { type: 'NUMBER' },
+        muscleControl: { type: 'STRING' },
         heartRateBpm: { type: 'NUMBER' },
       },
     },
@@ -1192,12 +1205,12 @@ interface HealthIngestRow {
 
 function buildHealthScreenshotPrompt(contextText?: string): string {
   const base = [
-    'Read this screenshot from Xiaomi Mi Fitness, Xiaomi Home (Body Composition Scale S400 / Mi Scale), Zepp Life, or Android Health Connect.',
-    'Extract ONLY metrics clearly visible in the screenshot as valid JSON:',
-    'date (YYYY-MM-DD if visible), steps (daily step count), sleepHours (decimal hours), weightKg (kg, converting lbs to kg if needed),',
-    'bodyComp (bodyFatPct, muscleMassKg, waterPct, boneMassKg, visceralFat, bmrKcal, bmi, proteinPct, leanBodyMassKg, metabolicAge, heartRateBpm),',
-    'and workouts (activityLabel, mode in ["incline_walk","interval_run","easy_walk","sport"], durationMin, estimatedCaloriesBurned).',
-    'Omit any fields not shown in the image. Do not invent numbers.',
+    'Read this body composition scale report or fitness screenshot (such as a Xiaomi Home / Xiaomi Body Composition Scale S400 / Mi Scale exported report image).',
+    'Extract ONLY metrics clearly visible in the image as valid JSON:',
+    'date (YYYY-MM-DD if visible; convert DD/MM/YYYY HH:mm such as "21/02/2026 12:36" to "2026-02-21"), weightKg (kg, converting lbs to kg if needed),',
+    'bodyComp (bodyScore, bmi, bodyFatPct %, fatMassKg kg, waterMassKg kg, waterPct %, boneMassKg kg, bonePct %, proteinMassKg kg, proteinPct %, muscleMassKg kg, musclePct %, skeletalMuscleMassKg kg, leanBodyMassKg [Fat-free body weight] kg, visceralFat, bmrKcal, waistHipRatio, metabolicAge [Body age], bodyType [highlighted cell in Body type chart], standardWeightKg, weightControlKg [signed kg], fatControlKg [signed kg], muscleControl [e.g. "Keep it up"], heartRateBpm),',
+    'and steps, sleepHours, or workouts ONLY if present in the image.',
+    'Carefully distinguish mass (kg) vs percentage (%) fields. Omit any fields not shown in the image. Do not invent numbers.',
   ].join(' ');
   const trimmed = contextText?.trim();
   return trimmed ? `${base} Additional user context: ${trimmed}` : base;

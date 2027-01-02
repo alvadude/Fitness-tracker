@@ -31,7 +31,7 @@ class PermissionsRationaleActivity : AppCompatActivity() {
 
         val body = TextView(this).apply {
             text = """
-                FitTrack reads your Health Connect metrics (steps, sleep duration, cardio workouts, active calories, weight, and Xiaomi body composition measurements) to display your daily progress inside your personal FitTrack log.
+                FitTrack reads your Mi Fitness Health Connect activity metrics (steps, active and total calories burned, sleep duration, and cardio workouts) to display your daily calorie budget and training progress inside your personal FitTrack log.
 
                 • Data stays stored locally on your device.
                 • If you enable Cloud Sync with your own Household Sync Code, synced entries are backed up only to your private Cloudflare D1 instance.

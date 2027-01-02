@@ -51,13 +51,18 @@ export function WeighInModal({
   const [isFasted, setIsFasted] = useState<boolean>(true);
   const [waistInput, setWaistInput] = useState<string>('');
   const [hipsInput, setHipsInput] = useState<string>('');
+  const [bodyScoreInput, setBodyScoreInput] = useState<string>('');
   const [bodyFatInput, setBodyFatInput] = useState<string>('');
   const [muscleMassInput, setMuscleMassInput] = useState<string>('');
+  const [skeletalMuscleInput, setSkeletalMuscleInput] = useState<string>('');
   const [waterPctInput, setWaterPctInput] = useState<string>('');
   const [boneMassInput, setBoneMassInput] = useState<string>('');
   const [visceralFatInput, setVisceralFatInput] = useState<string>('');
   const [bmrInput, setBmrInput] = useState<string>('');
   const [proteinPctInput, setProteinPctInput] = useState<string>('');
+  const [leanMassInput, setLeanMassInput] = useState<string>('');
+  const [waistHipInput, setWaistHipInput] = useState<string>('');
+  const [metabolicAgeInput, setMetabolicAgeInput] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -81,13 +86,26 @@ export function WeighInModal({
       existingEntry?.hipsCm !== undefined ? String(existingEntry.hipsCm) : '',
     );
     const bc = existingEntry?.bodyComp;
+    setBodyScoreInput(bc?.bodyScore !== undefined ? String(bc.bodyScore) : '');
     setBodyFatInput(bc?.bodyFatPct !== undefined ? String(bc.bodyFatPct) : '');
     setMuscleMassInput(bc?.muscleMassKg !== undefined ? String(bc.muscleMassKg) : '');
+    setSkeletalMuscleInput(
+      bc?.skeletalMuscleMassKg !== undefined ? String(bc.skeletalMuscleMassKg) : '',
+    );
     setWaterPctInput(bc?.waterPct !== undefined ? String(bc.waterPct) : '');
     setBoneMassInput(bc?.boneMassKg !== undefined ? String(bc.boneMassKg) : '');
     setVisceralFatInput(bc?.visceralFat !== undefined ? String(bc.visceralFat) : '');
     setBmrInput(bc?.bmrKcal !== undefined ? String(bc.bmrKcal) : '');
     setProteinPctInput(bc?.proteinPct !== undefined ? String(bc.proteinPct) : '');
+    setLeanMassInput(
+      bc?.leanBodyMassKg !== undefined ? String(bc.leanBodyMassKg) : '',
+    );
+    setWaistHipInput(
+      bc?.waistHipRatio !== undefined ? String(bc.waistHipRatio) : '',
+    );
+    setMetabolicAgeInput(
+      bc?.metabolicAge !== undefined ? String(bc.metabolicAge) : '',
+    );
     setNotes(existingEntry?.notes ?? '');
     setError(null);
     setIsSaving(false);
@@ -143,6 +161,11 @@ export function WeighInModal({
       hipsCm = Math.round(parsedHips * 10) / 10;
     }
 
+    const bs = parseOptionalBounded(bodyScoreInput, 1, 100, 0);
+    if (!bs.valid) {
+      setError('Body score must be between 1 and 100.');
+      return;
+    }
     const bf = parseOptionalBounded(bodyFatInput, 2, 80, 1);
     if (!bf.valid) {
       setError('Body fat % must be between 2 and 80.');
@@ -151,6 +174,11 @@ export function WeighInModal({
     const mm = parseOptionalBounded(muscleMassInput, 5, 140, 1);
     if (!mm.valid) {
       setError('Muscle mass must be between 5 and 140 kg.');
+      return;
+    }
+    const smm = parseOptionalBounded(skeletalMuscleInput, 5, 100, 1);
+    if (!smm.valid) {
+      setError('Skeletal muscle mass must be between 5 and 100 kg.');
       return;
     }
     const wp = parseOptionalBounded(waterPctInput, 20, 85, 1);
@@ -178,16 +206,40 @@ export function WeighInModal({
       setError('Protein % must be between 5 and 40.');
       return;
     }
+    const lbm = parseOptionalBounded(leanMassInput, 15, 150, 1);
+    if (!lbm.valid) {
+      setError('Fat-free weight must be between 15 and 150 kg.');
+      return;
+    }
+    let whrVal: number | undefined;
+    if (waistHipInput.trim().length > 0) {
+      const parsedWhr = Number(waistHipInput.trim());
+      if (!Number.isFinite(parsedWhr) || parsedWhr < 0.4 || parsedWhr > 2.0) {
+        setError('Waist-to-hip ratio must be between 0.40 and 2.00.');
+        return;
+      }
+      whrVal = Math.round(parsedWhr * 100) / 100;
+    }
+    const mage = parseOptionalBounded(metabolicAgeInput, 12, 100, 0);
+    if (!mage.valid) {
+      setError('Body age must be between 12 and 100.');
+      return;
+    }
 
     const bodyComp: BodyCompositionMetrics = {
       ...(existingEntry?.bodyComp ?? {}),
+      ...(bs.value !== undefined ? { bodyScore: bs.value } : {}),
       ...(bf.value !== undefined ? { bodyFatPct: bf.value } : {}),
       ...(mm.value !== undefined ? { muscleMassKg: mm.value } : {}),
+      ...(smm.value !== undefined ? { skeletalMuscleMassKg: smm.value } : {}),
       ...(wp.value !== undefined ? { waterPct: wp.value } : {}),
       ...(bm.value !== undefined ? { boneMassKg: bm.value } : {}),
       ...(vf.value !== undefined ? { visceralFat: vf.value } : {}),
       ...(bmr.value !== undefined ? { bmrKcal: bmr.value } : {}),
       ...(pp.value !== undefined ? { proteinPct: pp.value } : {}),
+      ...(lbm.value !== undefined ? { leanBodyMassKg: lbm.value } : {}),
+      ...(whrVal !== undefined ? { waistHipRatio: whrVal } : {}),
+      ...(mage.value !== undefined ? { metabolicAge: mage.value } : {}),
     };
     const hasBodyComp = Object.keys(bodyComp).length > 0;
 
@@ -437,7 +489,82 @@ export function WeighInModal({
                 step="0.1"
                 value={proteinPctInput}
                 onChange={(e) => setProteinPctInput(e.target.value)}
-                placeholder="e.g. 18.5"
+                placeholder="e.g. 17.6"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="weighin-skeletal" className="block text-[11px] text-slate-400">
+                Skeletal Muscle (kg)
+              </label>
+              <input
+                id="weighin-skeletal"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={skeletalMuscleInput}
+                onChange={(e) => setSkeletalMuscleInput(e.target.value)}
+                placeholder="e.g. 31.7"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="weighin-lean" className="block text-[11px] text-slate-400">
+                Fat-Free Weight (kg)
+              </label>
+              <input
+                id="weighin-lean"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={leanMassInput}
+                onChange={(e) => setLeanMassInput(e.target.value)}
+                placeholder="e.g. 62.2"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="weighin-score" className="block text-[11px] text-slate-400">
+                Body Score (/100)
+              </label>
+              <input
+                id="weighin-score"
+                type="number"
+                inputMode="numeric"
+                step="1"
+                value={bodyScoreInput}
+                onChange={(e) => setBodyScoreInput(e.target.value)}
+                placeholder="e.g. 80"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="weighin-whr" className="block text-[11px] text-slate-400">
+                Waist-to-Hip Ratio
+              </label>
+              <input
+                id="weighin-whr"
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                value={waistHipInput}
+                onChange={(e) => setWaistHipInput(e.target.value)}
+                placeholder="e.g. 0.80"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="weighin-bodyage" className="block text-[11px] text-slate-400">
+                Body Age (years)
+              </label>
+              <input
+                id="weighin-bodyage"
+                type="number"
+                inputMode="numeric"
+                step="1"
+                value={metabolicAgeInput}
+                onChange={(e) => setMetabolicAgeInput(e.target.value)}
+                placeholder="e.g. 26"
                 className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </div>

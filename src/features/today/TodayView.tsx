@@ -14,6 +14,7 @@ import {
   Smartphone,
   Sparkles,
   Trash2,
+  Upload,
   Watch,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -31,10 +32,9 @@ import {
   formatIsoDateLocal,
 } from '../../domain/training';
 import type { MealEntry } from '../../domain/types';
-import { isNativeHealthConnectSupported } from '../../services/native/healthConnectBridge';
 import { useFitness } from '../../state/FitnessContext';
 import { MiFitnessSyncModal } from '../integrations/MiFitnessSyncModal';
-import type { MiFitnessHubTab } from '../integrations/MiFitnessSyncHub';
+import type { MiFitnessHubMode } from '../integrations/MiFitnessSyncHub';
 import { MealPhotoModal, type AiMealInputTab } from './MealPhotoModal';
 import { QuickAddSheet } from './QuickAddSheet';
 
@@ -57,10 +57,7 @@ export interface TodayViewProps {
   activeProfileId?: string;
 }
 
-export function TodayView({
-  cloudSyncCode = '',
-  activeProfileId = 'default',
-}: TodayViewProps = {}) {
+export function TodayView(_props: TodayViewProps = {}) {
   const {
     state,
     selectedDate,
@@ -80,7 +77,7 @@ export function TodayView({
   const [mealPhotoOpen, setMealPhotoOpen] = useState(false);
   const [aiModalTab, setAiModalTab] = useState<AiMealInputTab>('photo');
   const [miSyncOpen, setMiSyncOpen] = useState(false);
-  const [miSyncTab, setMiSyncTab] = useState<MiFitnessHubTab>('screenshot');
+  const [miSyncMode, setMiSyncMode] = useState<MiFitnessHubMode>('watch_only');
   const [advisorStatus, setAdvisorStatus] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
 
@@ -648,12 +645,7 @@ export function TodayView({
           <button
             type="button"
             onClick={() => {
-              setMiSyncTab(
-                isNativeHealthConnectSupported() ||
-                  cloudSyncCode.trim().length >= 6
-                  ? 'webhook'
-                  : 'screenshot',
-              );
+              setMiSyncMode('watch_only');
               setMiSyncOpen(true);
             }}
             className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-3 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/20"
@@ -664,13 +656,13 @@ export function TodayView({
           <button
             type="button"
             onClick={() => {
-              setMiSyncTab('scale');
+              setMiSyncMode('report_only');
               setMiSyncOpen(true);
             }}
             className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/20"
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Xiaomi Scale</span>
+            <Upload className="h-3.5 w-3.5" />
+            <span>Scale Report</span>
           </button>
         </div>
       </div>
@@ -859,9 +851,7 @@ export function TodayView({
       <MiFitnessSyncModal
         isOpen={miSyncOpen}
         onClose={() => setMiSyncOpen(false)}
-        initialTab={miSyncTab}
-        cloudSyncCode={cloudSyncCode}
-        activeProfileId={activeProfileId}
+        mode={miSyncMode}
       />
     </section>
   );

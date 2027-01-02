@@ -6,16 +6,10 @@ import android.os.Build
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
-import androidx.health.connect.client.records.BasalMetabolicRateRecord
-import androidx.health.connect.client.records.BodyFatRecord
-import androidx.health.connect.client.records.BodyWaterMassRecord
-import androidx.health.connect.client.records.BoneMassRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
-import androidx.health.connect.client.records.LeanBodyMassRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
-import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -38,7 +32,6 @@ import java.time.Period
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
-import kotlin.math.roundToLong
 
 @CapacitorPlugin(name = "FitTrackHealthConnect")
 class FitTrackHealthConnectPlugin : Plugin() {
@@ -54,13 +47,7 @@ class FitTrackHealthConnectPlugin : Plugin() {
             HealthPermission.getReadPermission(SleepSessionRecord::class),
             HealthPermission.getReadPermission(ExerciseSessionRecord::class),
             HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class),
-            HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class),
-            HealthPermission.getReadPermission(WeightRecord::class),
-            HealthPermission.getReadPermission(BodyFatRecord::class),
-            HealthPermission.getReadPermission(LeanBodyMassRecord::class),
-            HealthPermission.getReadPermission(BoneMassRecord::class),
-            HealthPermission.getReadPermission(BodyWaterMassRecord::class),
-            HealthPermission.getReadPermission(BasalMetabolicRateRecord::class)
+            HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class)
         )
     }
 
@@ -199,7 +186,6 @@ class FitTrackHealthConnectPlugin : Plugin() {
                 val dailyTotalCaloriesArray = JSArray()
                 val sleepArray = JSArray()
                 val cardioArray = JSArray()
-                val weighInsArray = JSArray()
 
                 // 1. Daily Steps (deduplicated daily aggregates)
                 if (granted.contains(HealthPermission.getReadPermission(StepsRecord::class))) {
@@ -398,165 +384,12 @@ class FitTrackHealthConnectPlugin : Plugin() {
                     }
                 }
 
-                // 4. Weight + Xiaomi Scale Body Composition
-                data class BodyBucket(
-                    var weightKg: Double? = null,
-                    var bodyFatPct: Double? = null,
-                    var leanBodyMassKg: Double? = null,
-                    var boneMassKg: Double? = null,
-                    var waterMassKg: Double? = null,
-                    var bmrKcal: Int? = null
-                )
-
-                val bodyByDate = linkedMapOf<String, BodyBucket>()
-
-                if (granted.contains(HealthPermission.getReadPermission(WeightRecord::class))) {
-                    try {
-                        val res = client.readRecords(
-                            ReadRecordsRequest(
-                                WeightRecord::class,
-                                timeRangeFilter = TimeRangeFilter.between(startInstant, endInstant)
-                            )
-                        )
-                        for (rec in res.records.sortedBy { it.time }) {
-                            val d = rec.time.atZone(zone).toLocalDate().format(ISO_DATE_FMT)
-                            val kg = (rec.weight.inKilograms * 100.0).roundToLong() / 100.0
-                            if (kg in 20.0..300.0) {
-                                bodyByDate.getOrPut(d) { BodyBucket() }.weightKg = kg
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }
-
-                if (granted.contains(HealthPermission.getReadPermission(BodyFatRecord::class))) {
-                    try {
-                        val res = client.readRecords(
-                            ReadRecordsRequest(
-                                BodyFatRecord::class,
-                                timeRangeFilter = TimeRangeFilter.between(startInstant, endInstant)
-                            )
-                        )
-                        for (rec in res.records.sortedBy { it.time }) {
-                            val d = rec.time.atZone(zone).toLocalDate().format(ISO_DATE_FMT)
-                            val pct = (rec.percentage.value * 10.0).roundToInt() / 10.0
-                            if (pct in 2.0..80.0) {
-                                bodyByDate.getOrPut(d) { BodyBucket() }.bodyFatPct = pct
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }
-
-                if (granted.contains(HealthPermission.getReadPermission(LeanBodyMassRecord::class))) {
-                    try {
-                        val res = client.readRecords(
-                            ReadRecordsRequest(
-                                LeanBodyMassRecord::class,
-                                timeRangeFilter = TimeRangeFilter.between(startInstant, endInstant)
-                            )
-                        )
-                        for (rec in res.records.sortedBy { it.time }) {
-                            val d = rec.time.atZone(zone).toLocalDate().format(ISO_DATE_FMT)
-                            val kg = (rec.mass.inKilograms * 10.0).roundToInt() / 10.0
-                            if (kg in 15.0..150.0) {
-                                bodyByDate.getOrPut(d) { BodyBucket() }.leanBodyMassKg = kg
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }
-
-                if (granted.contains(HealthPermission.getReadPermission(BoneMassRecord::class))) {
-                    try {
-                        val res = client.readRecords(
-                            ReadRecordsRequest(
-                                BoneMassRecord::class,
-                                timeRangeFilter = TimeRangeFilter.between(startInstant, endInstant)
-                            )
-                        )
-                        for (rec in res.records.sortedBy { it.time }) {
-                            val d = rec.time.atZone(zone).toLocalDate().format(ISO_DATE_FMT)
-                            val kg = (rec.mass.inKilograms * 10.0).roundToInt() / 10.0
-                            if (kg in 0.5..10.0) {
-                                bodyByDate.getOrPut(d) { BodyBucket() }.boneMassKg = kg
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }
-
-                if (granted.contains(HealthPermission.getReadPermission(BodyWaterMassRecord::class))) {
-                    try {
-                        val res = client.readRecords(
-                            ReadRecordsRequest(
-                                BodyWaterMassRecord::class,
-                                timeRangeFilter = TimeRangeFilter.between(startInstant, endInstant)
-                            )
-                        )
-                        for (rec in res.records.sortedBy { it.time }) {
-                            val d = rec.time.atZone(zone).toLocalDate().format(ISO_DATE_FMT)
-                            val kg = rec.mass.inKilograms
-                            if (kg in 10.0..120.0) {
-                                bodyByDate.getOrPut(d) { BodyBucket() }.waterMassKg = kg
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }
-
-                if (granted.contains(HealthPermission.getReadPermission(BasalMetabolicRateRecord::class))) {
-                    try {
-                        val res = client.readRecords(
-                            ReadRecordsRequest(
-                                BasalMetabolicRateRecord::class,
-                                timeRangeFilter = TimeRangeFilter.between(startInstant, endInstant)
-                            )
-                        )
-                        for (rec in res.records.sortedBy { it.time }) {
-                            val d = rec.time.atZone(zone).toLocalDate().format(ISO_DATE_FMT)
-                            val kcal = rec.basalMetabolicRate.inKilocaloriesPerDay.roundToInt()
-                            if (kcal in 500..6000) {
-                                bodyByDate.getOrPut(d) { BodyBucket() }.bmrKcal = kcal
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }
-
-                for ((date, bucket) in bodyByDate) {
-                    val weightKg = bucket.weightKg ?: continue
-                    val comp = JSObject()
-                    bucket.bodyFatPct?.let { comp.put("bodyFatPct", it) }
-                    bucket.leanBodyMassKg?.let { comp.put("leanBodyMassKg", it) }
-                    bucket.boneMassKg?.let { comp.put("boneMassKg", it) }
-                    bucket.bmrKcal?.let { comp.put("bmrKcal", it) }
-                    if (bucket.waterMassKg != null) {
-                        val waterPct = ((bucket.waterMassKg!! / weightKg) * 1000.0).roundToInt() / 10.0
-                        if (waterPct in 20.0..85.0) {
-                            comp.put("waterPct", waterPct)
-                        }
-                    }
-                    if (bucket.leanBodyMassKg != null && bucket.boneMassKg != null) {
-                        val muscleKg = ((bucket.leanBodyMassKg!! - bucket.boneMassKg!!) * 10.0).roundToInt() / 10.0
-                        if (muscleKg in 10.0..120.0) {
-                            comp.put("muscleMassKg", muscleKg)
-                        }
-                    }
-
-                    val item = JSObject()
-                    item.put("date", date)
-                    item.put("weightKg", weightKg)
-                    item.put("isFasted", true)
-                    item.put("source", "mi_fitness_webhook")
-                    item.put("notes", "Synced from Android Health Connect")
-                    if (comp.length() > 0) {
-                        item.put("bodyComp", comp)
-                    }
-                    weighInsArray.put(item)
-                }
-
                 val ret = JSObject()
                 ret.put("dailySteps", dailyStepsArray)
                 ret.put("dailyActiveCalories", dailyActiveCaloriesArray)
                 ret.put("dailyTotalCalories", dailyTotalCaloriesArray)
                 ret.put("sleep", sleepArray)
                 ret.put("cardio", cardioArray)
-                ret.put("weighIns", weighInsArray)
                 ret.put("syncedAt", Instant.now().toString())
                 call.resolve(ret)
             } catch (e: Exception) {
