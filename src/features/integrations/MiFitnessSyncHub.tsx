@@ -44,6 +44,14 @@ import {
 } from '../../services/ai/healthScreenshotExtractor';
 import { resizeImageForAi } from '../../services/ai/imageResize';
 import {
+  getNativeHealthConnectStatus,
+  isNativeHealthConnectSupported,
+  openNativeHealthConnectSettings,
+  requestNativeHealthConnectPermissions,
+  syncNativeHealthConnectData,
+  type NativeHealthConnectStatus,
+} from '../../services/native/healthConnectBridge';
+import {
   acknowledgeHealthRecords,
   getHealthWebhookUrl,
   pullPendingHealthRecords,
@@ -201,6 +209,12 @@ export function MiFitnessSyncHub({
   const [extractedShot, setExtractedShot] = useState<ExtractedHealthScreenshot | null>(null);
   const [isApplyingShot, setIsApplyingShot] = useState<boolean>(false);
 
+  // --- Native Android Health Connect state ---
+  const nativeHcSupported = useMemo(() => isNativeHealthConnectSupported(), []);
+  const [hcStatus, setHcStatus] = useState<NativeHealthConnectStatus | null>(null);
+  const [hcDays, setHcDays] = useState<7 | 14 | 30>(14);
+  const [isBusyHc, setIsBusyHc] = useState<boolean>(false);
+
   // --- Webhook state ---
   const webhookUrl = useMemo(() => getHealthWebhookUrl(), []);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -216,6 +230,95 @@ export function MiFitnessSyncHub({
   useEffect(() => {
     setScaleDate(selectedDate);
   }, [selectedDate]);
+
+  useEffect(() => {
+    if (!nativeHcSupported || activeTab !== 'webhook') {
+      return;
+    }
+    let cancelled = false;
+    void getNativeHealthConnectStatus()
+      .then((res) => {
+        if (!cancelled) setHcStatus(res);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHcStatus({
+            available: false,
+            status: 'unavailable',
+            grantedPermissions: [],
+            allGranted: false,
+            hasAnyPermission: false,
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [nativeHcSupported, activeTab]);
+
+  const handleRequestNativeHcPermissions = async () => {
+    setGlobalError(null);
+    setGlobalNotice(null);
+    setIsBusyHc(true);
+    try {
+      const res = await requestNativeHealthConnectPermissions();
+      const refreshed = await getNativeHealthConnectStatus();
+      setHcStatus(refreshed);
+      if (res.allGranted || res.hasAnyPermission) {
+        setGlobalNotice(
+          `Health Connect permissions granted (${res.grantedPermissions.length} active). Tap "Sync Health Connect Now" to pull your Mi Fitness & scale data!`,
+        );
+      } else {
+        setGlobalError(
+          'No Health Connect permissions were granted. Allow access in Health Connect settings to sync Mi Fitness data.',
+        );
+      }
+    } catch (err: unknown) {
+      setGlobalError(
+        err instanceof Error
+          ? err.message
+          : 'Could not request Health Connect permissions.',
+      );
+    } finally {
+      setIsBusyHc(false);
+    }
+  };
+
+  const handleSyncNativeHealthConnect = async () => {
+    setGlobalError(null);
+    setGlobalNotice(null);
+    setIsBusyHc(true);
+    try {
+      const pulled = await syncNativeHealthConnectData({
+        days: hcDays,
+        fallbackDate: selectedDate,
+      });
+      const summary = await applyHealthSyncBundle(pulled.bundle);
+      setGlobalNotice(formatSummaryMessage(summary));
+      onSyncApplied?.(summary);
+    } catch (err: unknown) {
+      setGlobalError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to sync from Android Health Connect.',
+      );
+    } finally {
+      setIsBusyHc(false);
+    }
+  };
+
+  const handleOpenNativeHcSettings = async () => {
+    setGlobalError(null);
+    try {
+      await openNativeHealthConnectSettings();
+    } catch (err: unknown) {
+      setGlobalError(
+        err instanceof Error
+          ? err.message
+          : 'Could not open Health Connect settings.',
+      );
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -554,7 +657,11 @@ export function MiFitnessSyncHub({
   const tabs: Array<{ id: MiFitnessHubTab; label: string; icon: typeof Scale }> = [
     { id: 'scale', label: 'Scale BLE', icon: Scale },
     { id: 'screenshot', label: 'Screenshot', icon: Camera },
-    { id: 'webhook', label: 'Auto-Sync', icon: Webhook },
+    {
+      id: 'webhook',
+      label: nativeHcSupported ? 'Health Sync' : 'Auto-Sync',
+      icon: nativeHcSupported ? Smartphone : Webhook,
+    },
     { id: 'import', label: 'CSV / JSON', icon: FileSpreadsheet },
   ];
 
@@ -948,18 +1055,132 @@ export function MiFitnessSyncHub({
         </div>
       )}
 
-      {/* TAB 3: HEALTH CONNECT WEBHOOK AUTO-SYNC */}
+      {/* TAB 3: DIRECT ANDROID HEALTH CONNECT (APK) & WEBHOOK AUTO-SYNC */}
       {activeTab === 'webhook' && (
         <div className="space-y-3">
+          {nativeHcSupported && (
+            <div className="space-y-3 rounded-xl border border-emerald-500/40 bg-emerald-950/20 p-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-semibold text-slate-100">
+                  <Smartphone className="h-4 w-4 text-emerald-400" />
+                  <span>Direct Android Health Connect</span>
+                </div>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    hcStatus?.allGranted || hcStatus?.hasAnyPermission
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : hcStatus?.available
+                        ? 'bg-amber-500/20 text-amber-300'
+                        : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  {hcStatus === null
+                    ? 'Checking...'
+                    : hcStatus.allGranted
+                      ? 'All Permissions Granted'
+                      : hcStatus.hasAnyPermission
+                        ? `${hcStatus.grantedPermissions.length} Permissions Active`
+                        : hcStatus.available
+                          ? 'Permissions Needed'
+                          : hcStatus.status === 'provider_update_required'
+                            ? 'Install/Update Health Connect'
+                            : 'Unavailable'}
+                </span>
+              </div>
+
+              <p className="leading-relaxed text-slate-300">
+                Reads steps, sleep, workouts, calories, weight, and Xiaomi body
+                composition straight from Android Health Connect on your phone —{' '}
+                <strong className="text-emerald-300">
+                  no third-party webhook app needed
+                </strong>
+                .
+              </p>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-slate-400">Sync range:</span>
+                {([7, 14, 30] as const).map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setHcDays(d)}
+                    className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold transition-colors ${
+                      hcDays === d
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    Last {d}d
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {(!hcStatus?.allGranted || !hcStatus?.available) && (
+                  <button
+                    type="button"
+                    disabled={isBusyHc}
+                    onClick={() =>
+                      void (hcStatus?.available === false
+                        ? handleOpenNativeHcSettings()
+                        : handleRequestNativeHcPermissions())
+                    }
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-cyan-500 px-3 text-xs font-bold text-slate-950 transition-colors hover:bg-cyan-400 disabled:opacity-60"
+                  >
+                    <Smartphone className="h-3.5 w-3.5" />
+                    {hcStatus?.available === false
+                      ? 'Install / Open Health Connect'
+                      : 'Grant Health Connect Permissions'}
+                  </button>
+                )}
+
+                {hcStatus?.available &&
+                  (hcStatus.allGranted || hcStatus.hasAnyPermission) && (
+                    <button
+                      type="button"
+                      disabled={isBusyHc}
+                      onClick={() => void handleSyncNativeHealthConnect()}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 text-xs font-bold text-slate-950 transition-colors hover:bg-emerald-400 disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${isBusyHc ? 'animate-spin' : ''}`}
+                      />
+                      {isBusyHc
+                        ? 'Syncing Health Connect...'
+                        : `Sync Last ${hcDays} Days Now`}
+                    </button>
+                  )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-emerald-500/20 pt-2 text-[11px] text-slate-400">
+                <span>
+                  Make sure Mi Fitness (and Xiaomi Home / Zepp Life) are linked to
+                  Health Connect.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleOpenNativeHcSettings()}
+                  className="font-semibold text-cyan-300 underline hover:text-cyan-200"
+                >
+                  Open Health Connect
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-300">
             <div className="flex items-center gap-2 font-semibold text-slate-100">
-              <Smartphone className="h-4 w-4 text-cyan-400" />
-              <span>Automatic Android Health Connect Bridge</span>
+              <Webhook className="h-4 w-4 text-cyan-400" />
+              <span>
+                {nativeHcSupported
+                  ? 'Optional Cloud Webhook Bridge (Web / Other Devices)'
+                  : 'Automatic Android Health Connect Bridge'}
+              </span>
             </div>
             <p className="mt-1 leading-relaxed text-slate-400">
-              Push Mi Fitness &amp; Xiaomi Scale data from Android Health Connect to your
-              FitTrack Cloudflare Worker automatically. FitTrack pulls new records every
-              time you open the app.
+              {nativeHcSupported
+                ? 'Not required inside the FitTrack Android APK — use this only if you also push data from another phone or automation tool.'
+                : 'Push Mi Fitness & Xiaomi Scale data from Android Health Connect to your FitTrack Cloudflare Worker, or install the FitTrack Android APK for direct zero-bridge Health Connect sync.'}
             </p>
           </div>
 

@@ -30,6 +30,11 @@ import {
   syncAllProfilesWithCloud,
 } from './services/sync/cloudSyncService';
 import {
+  getNativeHealthConnectStatus,
+  isNativeHealthConnectSupported,
+  syncNativeHealthConnectData,
+} from './services/native/healthConnectBridge';
+import {
   acknowledgeHealthRecords,
   pullPendingHealthRecords,
 } from './services/sync/healthIngestService';
@@ -214,6 +219,58 @@ function AppShell({
     triggerSyncAndReload,
   ]);
 
+  // Automatic native Android Health Connect sync on launch & resume when installed as APK
+  const lastHealthConnectSyncAtRef = useRef<number>(0);
+  useEffect(() => {
+    if (
+      hasCustomRepository ||
+      !state.initialized ||
+      !isNativeHealthConnectSupported()
+    ) {
+      return;
+    }
+
+    const runNativeHealthSync = async () => {
+      const nowMs = Date.now();
+      if (nowMs - lastHealthConnectSyncAtRef.current < 120_000) {
+        return;
+      }
+      lastHealthConnectSyncAtRef.current = nowMs;
+      try {
+        const status = await getNativeHealthConnectStatus();
+        if (!status.available || (!status.allGranted && !status.hasAnyPermission)) {
+          return;
+        }
+        const pulled = await syncNativeHealthConnectData({
+          days: 7,
+          fallbackDate: formatIsoDateLocal(new Date()),
+        });
+        await applyHealthSyncBundle(pulled.bundle);
+      } catch {
+        // Non-fatal: background Health Connect sync errors do not block app usage
+      }
+    };
+
+    void runNativeHealthSync();
+
+    const handleResumeHealth = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
+      void runNativeHealthSync();
+    };
+
+    window.addEventListener('focus', handleResumeHealth);
+    document.addEventListener('visibilitychange', handleResumeHealth);
+    return () => {
+      window.removeEventListener('focus', handleResumeHealth);
+      document.removeEventListener('visibilitychange', handleResumeHealth);
+    };
+  }, [hasCustomRepository, state.initialized, applyHealthSyncBundle]);
+
   // Debounced auto-push whenever local stateRevision advances
   useEffect(() => {
     if (hasCustomRepository || cloudSyncCode.trim().length < 6 || !state.initialized) {
@@ -311,6 +368,7 @@ function AppShell({
     now.getDay() === 6 && now.getHours() >= 7 && now.getHours() < 12;
   const hasTodayWeighIn = state.weighIns.some((w) => w.date === todayIso);
   const showAutoSaturdayWeighIn =
+    !hasCustomRepository &&
     !isLoading &&
     !error &&
     state.initialized &&

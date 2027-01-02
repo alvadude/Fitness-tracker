@@ -9,6 +9,7 @@ import type {
   HealthSyncBundle,
   IsoDate,
 } from '../../domain/types';
+import { resolveApiUrl } from '../apiBase';
 import { fetchGeminiWithFallback } from './geminiClient';
 import { isAbortError, resolveGeminiApiKey } from './mealEstimator';
 
@@ -186,7 +187,7 @@ export async function analyzeHealthScreenshot(
 
   if (mode === 'proxy') {
     try {
-      response = await fetch(HEALTH_SCREENSHOT_PROXY_ENDPOINT, {
+      response = await fetch(resolveApiUrl(HEALTH_SCREENSHOT_PROXY_ENDPOINT), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

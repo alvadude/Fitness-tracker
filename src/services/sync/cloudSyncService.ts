@@ -11,6 +11,7 @@ import type {
   WorkoutPreset,
   WorkoutSession,
 } from '../../domain/types';
+import { resolveApiUrl } from '../apiBase';
 import {
   createRepositoryForProfile,
   loadProfiles,
@@ -525,7 +526,7 @@ export function mergeCloudAndLocalBackup(
 }
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const response = await fetch(url, {
+  const response = await fetch(resolveApiUrl(url), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

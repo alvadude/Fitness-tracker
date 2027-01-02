@@ -3,6 +3,7 @@ import type {
   MacroTotals,
   MealItemBreakdown,
 } from '../../domain/types';
+import { resolveApiUrl } from '../apiBase';
 import { getStoredGeminiApiKey } from '../storage';
 import {
   fetchGeminiWithFallback,
@@ -463,7 +464,7 @@ export async function estimateMealFromImage(
       modelPreference: input.modelPreference,
     });
     try {
-      response = await fetch(PROXY_ENDPOINT, {
+      response = await fetch(resolveApiUrl(PROXY_ENDPOINT), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body,
@@ -591,7 +592,7 @@ export async function estimateMealFromText(
 
   if (mode === 'proxy') {
     try {
-      response = await fetch(PROXY_ENDPOINT, {
+      response = await fetch(resolveApiUrl(PROXY_ENDPOINT), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -669,7 +670,7 @@ export async function estimateNutritionLabelFromImage(
 
   if (mode === 'proxy') {
     try {
-      response = await fetch(PROXY_ENDPOINT, {
+      response = await fetch(resolveApiUrl(PROXY_ENDPOINT), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

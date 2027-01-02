@@ -24,6 +24,7 @@ import {
   triggerTextFileDownload,
   type NotificationPermissionState,
 } from '../../services/notifications/reminderService';
+import { isNativeHealthConnectSupported } from '../../services/native/healthConnectBridge';
 import {
   generateRandomSyncCode,
   type CloudSnapshotMetadata,
@@ -1051,7 +1052,7 @@ export function SettingsView({
           </p>
         </div>
         <MiFitnessSyncHub
-          initialTab="scale"
+          initialTab={isNativeHealthConnectSupported() ? 'webhook' : 'scale'}
           cloudSyncCode={cloudSync?.syncCode ?? ''}
           activeProfileId={activeProfileId}
         />

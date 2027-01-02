@@ -24,3 +24,7 @@ Thumbs.db
 
 # Agent scratch (defensive)
 .agents/
+
+# Built Android APKs
+*.apk
+android/local.properties

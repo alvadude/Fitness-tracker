@@ -28,6 +28,7 @@ import {
   formatIsoDateLocal,
 } from '../../domain/training';
 import type { MealEntry } from '../../domain/types';
+import { isNativeHealthConnectSupported } from '../../services/native/healthConnectBridge';
 import { useFitness } from '../../state/FitnessContext';
 import { MiFitnessSyncModal } from '../integrations/MiFitnessSyncModal';
 import type { MiFitnessHubTab } from '../integrations/MiFitnessSyncHub';
@@ -590,7 +591,10 @@ export function TodayView({
             type="button"
             onClick={() => {
               setMiSyncTab(
-                cloudSyncCode.trim().length >= 6 ? 'webhook' : 'screenshot',
+                isNativeHealthConnectSupported() ||
+                  cloudSyncCode.trim().length >= 6
+                  ? 'webhook'
+                  : 'screenshot',
               );
               setMiSyncOpen(true);
             }}

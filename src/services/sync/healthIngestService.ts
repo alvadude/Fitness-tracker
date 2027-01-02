@@ -3,6 +3,11 @@ import {
   normalizeHealthPayload,
 } from '../../domain/miFitnessSync';
 import type { HealthSyncBundle, IsoDate } from '../../domain/types';
+import {
+  DEFAULT_NATIVE_API_ORIGIN,
+  isNativeApp,
+  resolveApiUrl,
+} from '../apiBase';
 
 export interface PulledHealthIngestRow {
   id: number;
@@ -19,7 +24,7 @@ export interface PullHealthIngestResult {
 }
 
 async function postHealthApi<T>(url: string, body: unknown): Promise<T> {
-  const response = await fetch(url, {
+  const response = await fetch(resolveApiUrl(url), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -43,10 +48,10 @@ async function postHealthApi<T>(url: string, body: unknown): Promise<T> {
 }
 
 export function getHealthWebhookUrl(): string {
-  if (typeof window !== 'undefined' && window.location?.origin) {
+  if (!isNativeApp() && typeof window !== 'undefined' && window.location?.origin) {
     return `${window.location.origin}/api/health/ingest`;
   }
-  return 'https://fitness-tracker.ajlacuesta-sites.workers.dev/api/health/ingest';
+  return `${DEFAULT_NATIVE_API_ORIGIN}/api/health/ingest`;
 }
 
 export async function pullPendingHealthRecords(options: {
@@ -111,7 +116,7 @@ export async function sendTestHealthWebhook(options: {
   if (trimmedCode.length < 6) {
     throw new Error('Enable Cloud Sync first to test the webhook.');
   }
-  const response = await fetch('/api/health/ingest', {
+  const response = await fetch(resolveApiUrl('/api/health/ingest'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

@@ -15,6 +15,7 @@ import type {
   WeeklyWorkoutPlan,
   WorkoutSession,
 } from '../../domain/types';
+import { resolveApiUrl } from '../apiBase';
 import { fetchGeminiWithFallback } from './geminiClient';
 import {
   isAbortError,
@@ -685,7 +686,7 @@ export async function generateWeeklyWorkoutPlan(
 
   if (mode === 'proxy') {
     try {
-      response = await fetch('/api/generate-weekly-plan', {
+      response = await fetch(resolveApiUrl('/api/generate-weekly-plan'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
