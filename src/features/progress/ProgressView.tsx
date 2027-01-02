@@ -1,3 +1,4 @@
+import { Bluetooth, Camera, Scale } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AdherenceBarChart } from '../../components/AdherenceBarChart';
 import { WeightTrendChart } from '../../components/WeightTrendChart';
@@ -22,14 +23,22 @@ import {
   loadProfiles,
 } from '../../services/storage';
 import { useFitness } from '../../state/FitnessContext';
+import type { MiFitnessHubTab } from '../integrations/MiFitnessSyncHub';
+import { MiFitnessSyncModal } from '../integrations/MiFitnessSyncModal';
 import { WeeklyReportCard } from './WeeklyReportCard';
 import { WeighInModal } from './WeighInModal';
 
 export interface ProgressViewProps {
   now?: Date;
+  cloudSyncCode?: string;
+  activeProfileId?: string;
 }
 
-export function ProgressView({ now }: ProgressViewProps = {}) {
+export function ProgressView({
+  now,
+  cloudSyncCode = '',
+  activeProfileId = 'default',
+}: ProgressViewProps = {}) {
   const {
     state,
     selectedDate,
@@ -42,6 +51,8 @@ export function ProgressView({ now }: ProgressViewProps = {}) {
 
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [editingEntry, setEditingEntry] = useState<WeighInEntry | null>(null);
+  const [scaleSyncOpen, setScaleSyncOpen] = useState<boolean>(false);
+  const [scaleSyncTab, setScaleSyncTab] = useState<MiFitnessHubTab>('scale');
   const [bannerDismissedForDate, setBannerDismissedForDate] = useState<
     string | null
   >(null);
@@ -123,6 +134,16 @@ export function ProgressView({ now }: ProgressViewProps = {}) {
       }),
     [state.weighIns],
   );
+
+  const bodyCompHistory = useMemo(
+    () =>
+      sortedHistory.filter(
+        (entry) => entry.bodyComp && Object.keys(entry.bodyComp).length > 0,
+      ),
+    [sortedHistory],
+  );
+  const latestBodyCompEntry = bodyCompHistory[0] ?? null;
+  const previousBodyCompEntry = bodyCompHistory[1] ?? null;
 
   const streaks = useMemo(
     () =>
@@ -269,13 +290,26 @@ export function ProgressView({ now }: ProgressViewProps = {}) {
           <h2 className="text-sm font-semibold text-slate-100">
             Weight Trajectory
           </h2>
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="min-h-[44px] rounded-xl bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/25"
-          >
-            Log Weigh-In
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setScaleSyncTab('scale');
+                setScaleSyncOpen(true);
+              }}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/25"
+            >
+              <Scale className="h-3.5 w-3.5" />
+              Xiaomi Scale
+            </button>
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="min-h-[40px] rounded-xl bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/25"
+            >
+              Log Weigh-In
+            </button>
+          </div>
         </div>
 
         <div className="mt-3 grid grid-cols-3 gap-2 text-center">
@@ -304,6 +338,154 @@ export function ProgressView({ now }: ProgressViewProps = {}) {
           weighIns={state.weighIns}
           referenceDate={progressDate}
         />
+      </div>
+
+      {/* Xiaomi Body Composition Card */}
+      <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-100">
+              Body Composition
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              {latestBodyCompEntry
+                ? `Latest Xiaomi scale reading · ${latestBodyCompEntry.date}`
+                : 'Connect your Xiaomi Body Composition Scale or scan a scale report'}
+            </p>
+          </div>
+        </div>
+
+        {latestBodyCompEntry?.bodyComp ? (
+          <div className="grid grid-cols-3 gap-2 text-center">
+            {latestBodyCompEntry.bodyComp.bodyFatPct !== undefined && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                <div className="text-[10px] text-slate-400">Body Fat</div>
+                <div className="text-sm font-semibold tabular-nums text-amber-300">
+                  {latestBodyCompEntry.bodyComp.bodyFatPct.toFixed(1)}%
+                </div>
+                {previousBodyCompEntry?.bodyComp?.bodyFatPct !== undefined && (
+                  <div className="text-[10px] tabular-nums text-slate-400">
+                    {(
+                      latestBodyCompEntry.bodyComp.bodyFatPct -
+                      previousBodyCompEntry.bodyComp.bodyFatPct
+                    ) >= 0
+                      ? '+'
+                      : ''}
+                    {(
+                      latestBodyCompEntry.bodyComp.bodyFatPct -
+                      previousBodyCompEntry.bodyComp.bodyFatPct
+                    ).toFixed(1)}
+                    %
+                  </div>
+                )}
+              </div>
+            )}
+            {latestBodyCompEntry.bodyComp.muscleMassKg !== undefined && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                <div className="text-[10px] text-slate-400">Muscle Mass</div>
+                <div className="text-sm font-semibold tabular-nums text-emerald-300">
+                  {latestBodyCompEntry.bodyComp.muscleMassKg.toFixed(1)} kg
+                </div>
+                {previousBodyCompEntry?.bodyComp?.muscleMassKg !== undefined && (
+                  <div className="text-[10px] tabular-nums text-slate-400">
+                    {(
+                      latestBodyCompEntry.bodyComp.muscleMassKg -
+                      previousBodyCompEntry.bodyComp.muscleMassKg
+                    ) >= 0
+                      ? '+'
+                      : ''}
+                    {(
+                      latestBodyCompEntry.bodyComp.muscleMassKg -
+                      previousBodyCompEntry.bodyComp.muscleMassKg
+                    ).toFixed(1)}{' '}
+                    kg
+                  </div>
+                )}
+              </div>
+            )}
+            {latestBodyCompEntry.bodyComp.waterPct !== undefined && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                <div className="text-[10px] text-slate-400">Body Water</div>
+                <div className="text-sm font-semibold tabular-nums text-cyan-300">
+                  {latestBodyCompEntry.bodyComp.waterPct.toFixed(1)}%
+                </div>
+              </div>
+            )}
+            {latestBodyCompEntry.bodyComp.visceralFat !== undefined && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                <div className="text-[10px] text-slate-400">Visceral Fat</div>
+                <div className="text-sm font-semibold tabular-nums text-slate-100">
+                  {latestBodyCompEntry.bodyComp.visceralFat}
+                </div>
+              </div>
+            )}
+            {latestBodyCompEntry.bodyComp.boneMassKg !== undefined && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                <div className="text-[10px] text-slate-400">Bone Mass</div>
+                <div className="text-sm font-semibold tabular-nums text-slate-100">
+                  {latestBodyCompEntry.bodyComp.boneMassKg.toFixed(1)} kg
+                </div>
+              </div>
+            )}
+            {latestBodyCompEntry.bodyComp.bmrKcal !== undefined && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                <div className="text-[10px] text-slate-400">BMR</div>
+                <div className="text-sm font-semibold tabular-nums text-slate-100">
+                  {latestBodyCompEntry.bodyComp.bmrKcal} kcal
+                </div>
+              </div>
+            )}
+            {latestBodyCompEntry.bodyComp.bmi !== undefined && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                <div className="text-[10px] text-slate-400">BMI</div>
+                <div className="text-sm font-semibold tabular-nums text-slate-100">
+                  {latestBodyCompEntry.bodyComp.bmi.toFixed(1)}
+                </div>
+              </div>
+            )}
+            {latestBodyCompEntry.bodyComp.proteinPct !== undefined && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                <div className="text-[10px] text-slate-400">Protein</div>
+                <div className="text-sm font-semibold tabular-nums text-slate-100">
+                  {latestBodyCompEntry.bodyComp.proteinPct.toFixed(1)}%
+                </div>
+              </div>
+            )}
+            {latestBodyCompEntry.bodyComp.metabolicAge !== undefined && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2">
+                <div className="text-[10px] text-slate-400">Body Age</div>
+                <div className="text-sm font-semibold tabular-nums text-slate-100">
+                  {latestBodyCompEntry.bodyComp.metabolicAge}y
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setScaleSyncTab('scale');
+              setScaleSyncOpen(true);
+            }}
+            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/25"
+          >
+            <Bluetooth className="h-3.5 w-3.5" />
+            Connect Scale (BLE)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setScaleSyncTab('screenshot');
+              setScaleSyncOpen(true);
+            }}
+            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25"
+          >
+            <Camera className="h-3.5 w-3.5" />
+            Scan Scale Report
+          </button>
+        </div>
       </div>
 
       {/* Automated Weekly Report Card */}
@@ -473,6 +655,16 @@ export function ProgressView({ now }: ProgressViewProps = {}) {
                           Hips {entry.hipsCm} cm
                         </span>
                       )}
+                      {typeof entry.bodyComp?.bodyFatPct === 'number' && (
+                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium tabular-nums text-amber-300">
+                          BF {entry.bodyComp.bodyFatPct.toFixed(1)}%
+                        </span>
+                      )}
+                      {typeof entry.bodyComp?.muscleMassKg === 'number' && (
+                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium tabular-nums text-emerald-300">
+                          Muscle {entry.bodyComp.muscleMassKg.toFixed(1)} kg
+                        </span>
+                      )}
                     </div>
                     {entry.notes && (
                       <p className="mt-1 truncate text-xs text-slate-400">
@@ -575,6 +767,14 @@ export function ProgressView({ now }: ProgressViewProps = {}) {
         initialWeightKg={currentWeightKg}
         existingEntry={editingEntry}
         onSave={addOrUpdateWeighIn}
+      />
+
+      <MiFitnessSyncModal
+        isOpen={scaleSyncOpen}
+        onClose={() => setScaleSyncOpen(false)}
+        initialTab={scaleSyncTab}
+        cloudSyncCode={cloudSyncCode}
+        activeProfileId={activeProfileId}
       />
     </section>
   );

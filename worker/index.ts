@@ -50,6 +50,8 @@ const MAX_BASE64_LENGTH = 8_000_000;
 const MAX_PROFILES_PER_PUSH = 20;
 const MAX_PROFILE_PAYLOAD_BYTES = 2_000_000;
 const MAX_SNAPSHOTS_PER_PROFILE = 10;
+const MAX_HEALTH_INGEST_BYTES = 512_000;
+const MAX_HEALTH_RECORDS_PER_PROFILE = 100;
 
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
@@ -90,6 +92,47 @@ const RESPONSE_SCHEMA = {
   },
 };
 
+const HEALTH_SCREENSHOT_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    date: { type: 'STRING' },
+    steps: { type: 'NUMBER' },
+    sleepHours: { type: 'NUMBER' },
+    weightKg: { type: 'NUMBER' },
+    bodyComp: {
+      type: 'OBJECT',
+      properties: {
+        bodyFatPct: { type: 'NUMBER' },
+        muscleMassKg: { type: 'NUMBER' },
+        waterPct: { type: 'NUMBER' },
+        boneMassKg: { type: 'NUMBER' },
+        visceralFat: { type: 'NUMBER' },
+        bmrKcal: { type: 'NUMBER' },
+        bmi: { type: 'NUMBER' },
+        proteinPct: { type: 'NUMBER' },
+        leanBodyMassKg: { type: 'NUMBER' },
+        metabolicAge: { type: 'NUMBER' },
+        heartRateBpm: { type: 'NUMBER' },
+      },
+    },
+    workouts: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        required: ['activityLabel', 'durationMin', 'estimatedCaloriesBurned'],
+        properties: {
+          activityLabel: { type: 'STRING' },
+          mode: { type: 'STRING' },
+          durationMin: { type: 'NUMBER' },
+          estimatedCaloriesBurned: { type: 'NUMBER' },
+          notes: { type: 'STRING' },
+        },
+      },
+    },
+    notes: { type: 'STRING' },
+  },
+};
+
 const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS sync_profiles (
     sync_key_hash TEXT NOT NULL,
@@ -115,6 +158,16 @@ const SCHEMA_STATEMENTS = [
     created_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_sync_snapshots_lookup ON sync_snapshots (sync_key_hash, profile_id, id DESC)`,
+  `CREATE TABLE IF NOT EXISTS health_ingest_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sync_key_hash TEXT NOT NULL,
+    profile_id TEXT NOT NULL DEFAULT 'default',
+    source TEXT NOT NULL DEFAULT 'health_connect',
+    payload_json TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    consumed_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_health_ingest_lookup ON health_ingest_records (sync_key_hash, profile_id, id DESC)`,
 ] as const;
 
 const initializedDbs = new WeakSet<WorkerD1Database>();
@@ -122,7 +175,7 @@ const initializedDbs = new WeakSet<WorkerD1Database>();
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sync-Code, X-Profile-Id',
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -1129,6 +1182,403 @@ async function handleDeleteCloudProfile(
   return jsonResponse({ ok: true });
 }
 
+interface HealthIngestRow {
+  id: number;
+  source: string;
+  payload_json: string;
+  received_at: string;
+  consumed_at: string | null;
+}
+
+function buildHealthScreenshotPrompt(contextText?: string): string {
+  const base = [
+    'Read this screenshot from Xiaomi Mi Fitness, Xiaomi Home (Body Composition Scale S400 / Mi Scale), Zepp Life, or Android Health Connect.',
+    'Extract ONLY metrics clearly visible in the screenshot as valid JSON:',
+    'date (YYYY-MM-DD if visible), steps (daily step count), sleepHours (decimal hours), weightKg (kg, converting lbs to kg if needed),',
+    'bodyComp (bodyFatPct, muscleMassKg, waterPct, boneMassKg, visceralFat, bmrKcal, bmi, proteinPct, leanBodyMassKg, metabolicAge, heartRateBpm),',
+    'and workouts (activityLabel, mode in ["incline_walk","interval_run","easy_walk","sport"], durationMin, estimatedCaloriesBurned).',
+    'Omit any fields not shown in the image. Do not invent numbers.',
+  ].join(' ');
+  const trimmed = contextText?.trim();
+  return trimmed ? `${base} Additional user context: ${trimmed}` : base;
+}
+
+async function handleAnalyzeHealthScreenshot(
+  request: Request,
+  env: WorkerEnv,
+): Promise<Response> {
+  const apiKey = env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return jsonResponse(
+      {
+        error: 'Server GEMINI_API_KEY is not configured.',
+        code: 'MISSING_SERVER_KEY',
+      },
+      500,
+    );
+  }
+
+  const parsedBody = await parseJsonObject(request);
+  if (!parsedBody.ok) {
+    return parsedBody.response;
+  }
+
+  const record = parsedBody.data;
+  const imageBase64 =
+    typeof record.imageBase64 === 'string' ? record.imageBase64.trim() : '';
+  if (!imageBase64) {
+    return jsonResponse({ error: 'imageBase64 is required.' }, 400);
+  }
+  if (imageBase64.length > MAX_BASE64_LENGTH) {
+    return jsonResponse(
+      { error: 'Image payload exceeds maximum allowed size.' },
+      413,
+    );
+  }
+
+  const rawMime =
+    typeof record.mimeType === 'string' && record.mimeType.trim()
+      ? record.mimeType.trim().toLowerCase()
+      : 'image/jpeg';
+  const mimeType = ALLOWED_MIME_TYPES.has(rawMime) ? rawMime : 'image/jpeg';
+  const contextText =
+    typeof record.contextText === 'string' ? record.contextText : undefined;
+
+  const preferred =
+    typeof record.modelPreference === 'string' ? record.modelPreference : 'auto';
+  const modelOrder =
+    preferred &&
+    preferred !== 'auto' &&
+    (GEMINI_FALLBACK_MODELS as readonly string[]).includes(preferred)
+      ? [preferred, ...GEMINI_FALLBACK_MODELS.filter((m) => m !== preferred)]
+      : [...GEMINI_FALLBACK_MODELS];
+
+  const parts = [
+    { text: buildHealthScreenshotPrompt(contextText) },
+    {
+      inlineData: {
+        mimeType,
+        data: imageBase64,
+      },
+    },
+  ];
+
+  let geminiRes: Response | null = null;
+  let modelUsed = modelOrder[0] ?? 'gemini-3.8-flash';
+  try {
+    for (const model of modelOrder) {
+      modelUsed = model;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+            responseSchema: HEALTH_SCREENSHOT_RESPONSE_SCHEMA,
+            thinkingConfig: { thinkingLevel: 'LOW' },
+          },
+        }),
+      });
+      geminiRes = res;
+      if (res.ok) break;
+      if (
+        res.status !== 404 &&
+        res.status !== 429 &&
+        res.status !== 500 &&
+        res.status !== 502 &&
+        res.status !== 503 &&
+        res.status !== 504
+      ) {
+        break;
+      }
+    }
+  } catch {
+    return jsonResponse(
+      { error: 'Failed to connect to Gemini API.', code: 'NETWORK_ERROR' },
+      502,
+    );
+  }
+
+  if (!geminiRes || !geminiRes.ok) {
+    const rawStatus = geminiRes?.status ?? 502;
+    const status =
+      rawStatus === 401 || rawStatus === 403 || rawStatus === 429
+        ? rawStatus
+        : 502;
+    return jsonResponse(
+      {
+        error: `Gemini API returned status ${rawStatus}.`,
+        code: status === 429 ? 'RATE_LIMITED' : 'UPSTREAM_ERROR',
+      },
+      status,
+    );
+  }
+
+  try {
+    const data = (await geminiRes.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+      }>;
+    };
+    const text =
+      data.candidates?.[0]?.content?.parts
+        ?.filter((p) => p.thought !== true)
+        .map((p) => (typeof p.text === 'string' ? p.text : ''))
+        .join('')
+        .trim() ?? '';
+    const cleaned = text
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const extracted = JSON.parse(cleaned) as unknown;
+    if (!isRecord(extracted)) {
+      return jsonResponse(
+        { error: 'Malformed JSON from Gemini API.', code: 'MALFORMED_RESPONSE' },
+        502,
+      );
+    }
+    return jsonResponse({ ok: true, modelUsed, extracted }, 200);
+  } catch {
+    return jsonResponse(
+      { error: 'Malformed JSON from Gemini API.', code: 'MALFORMED_RESPONSE' },
+      502,
+    );
+  }
+}
+
+function extractSyncCodeFromRequest(
+  request: Request,
+  url: URL,
+  body: Record<string, unknown>,
+): unknown {
+  const authHeader = request.headers.get('Authorization')?.trim();
+  if (authHeader) {
+    const bearer = /^Bearer\s+(.+)$/i.exec(authHeader);
+    if (bearer?.[1]?.trim()) {
+      return bearer[1].trim();
+    }
+  }
+  const headerCode = request.headers.get('X-Sync-Code')?.trim();
+  if (headerCode) {
+    return headerCode;
+  }
+  const queryCode = url.searchParams.get('syncCode')?.trim();
+  if (queryCode) {
+    return queryCode;
+  }
+  return body.syncCode;
+}
+
+async function handleHealthIngest(
+  request: Request,
+  url: URL,
+  db: WorkerD1Database,
+): Promise<Response> {
+  const parsedBody = await parseJsonObject(request);
+  if (!parsedBody.ok) {
+    return parsedBody.response;
+  }
+
+  const rawSyncCode = extractSyncCodeFromRequest(request, url, parsedBody.data);
+  const keyResult = await normalizeAndHashSyncCode(rawSyncCode);
+  if (!keyResult.ok) {
+    return keyResult.response;
+  }
+
+  const profileId =
+    request.headers.get('X-Profile-Id')?.trim() ||
+    url.searchParams.get('profileId')?.trim() ||
+    (typeof parsedBody.data.profileId === 'string' &&
+    parsedBody.data.profileId.trim()
+      ? parsedBody.data.profileId.trim()
+      : 'default');
+
+  const source =
+    typeof parsedBody.data.source === 'string' && parsedBody.data.source.trim()
+      ? parsedBody.data.source.trim().slice(0, 64)
+      : 'health_connect';
+
+  // Strip syncCode before persisting payload in D1
+  const payloadToStore: Record<string, unknown> = { ...parsedBody.data };
+  delete payloadToStore.syncCode;
+
+  const payloadJson = JSON.stringify(payloadToStore);
+  if (payloadJson.length > MAX_HEALTH_INGEST_BYTES) {
+    return jsonResponse(
+      { error: 'Health ingest payload exceeds 512 KB limit.' },
+      413,
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  const insertRes = await db
+    .prepare(
+      `INSERT INTO health_ingest_records (
+        sync_key_hash,
+        profile_id,
+        source,
+        payload_json,
+        received_at,
+        consumed_at
+      ) VALUES (?, ?, ?, ?, ?, NULL)`,
+    )
+    .bind(keyResult.hash, profileId, source, payloadJson, nowIso)
+    .run();
+
+  const lastRowId =
+    typeof insertRes.meta?.last_row_id === 'number'
+      ? insertRes.meta.last_row_id
+      : 0;
+
+  const { results } = await db
+    .prepare(
+      `SELECT id FROM health_ingest_records
+       WHERE sync_key_hash = ? AND profile_id = ?
+       ORDER BY id DESC`,
+    )
+    .bind(keyResult.hash, profileId)
+    .all<{ id: number }>();
+
+  if (results.length > MAX_HEALTH_RECORDS_PER_PROFILE) {
+    const stale = results.slice(MAX_HEALTH_RECORDS_PER_PROFILE);
+    for (const item of stale) {
+      await db
+        .prepare(`DELETE FROM health_ingest_records WHERE id = ?`)
+        .bind(item.id)
+        .run();
+    }
+  }
+
+  return jsonResponse({
+    ok: true,
+    id: lastRowId,
+    profileId,
+    source,
+    receivedAt: nowIso,
+  });
+}
+
+async function handleHealthPull(
+  request: Request,
+  db: WorkerD1Database,
+): Promise<Response> {
+  const parsedBody = await parseJsonObject(request);
+  if (!parsedBody.ok) {
+    return parsedBody.response;
+  }
+
+  const keyResult = await normalizeAndHashSyncCode(parsedBody.data.syncCode);
+  if (!keyResult.ok) {
+    return keyResult.response;
+  }
+
+  const profileId =
+    typeof parsedBody.data.profileId === 'string' &&
+    parsedBody.data.profileId.trim()
+      ? parsedBody.data.profileId.trim()
+      : 'default';
+  const includeConsumed = Boolean(parsedBody.data.includeConsumed);
+  const limit =
+    typeof parsedBody.data.limit === 'number' &&
+    Number.isInteger(parsedBody.data.limit) &&
+    parsedBody.data.limit >= 1 &&
+    parsedBody.data.limit <= 100
+      ? parsedBody.data.limit
+      : 50;
+
+  const sql = includeConsumed
+    ? `SELECT id, source, payload_json, received_at, consumed_at
+       FROM health_ingest_records
+       WHERE sync_key_hash = ? AND profile_id = ?
+       ORDER BY id ASC
+       LIMIT ?`
+    : `SELECT id, source, payload_json, received_at, consumed_at
+       FROM health_ingest_records
+       WHERE sync_key_hash = ? AND profile_id = ? AND consumed_at IS NULL
+       ORDER BY id ASC
+       LIMIT ?`;
+
+  const { results } = await db
+    .prepare(sql)
+    .bind(keyResult.hash, profileId, limit)
+    .all<HealthIngestRow>();
+
+  const records = results
+    .map((row) => {
+      try {
+        return {
+          id: row.id,
+          source: row.source,
+          receivedAt: row.received_at,
+          consumedAt: row.consumed_at,
+          payload: JSON.parse(row.payload_json) as unknown,
+        };
+      } catch {
+        return null;
+      }
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
+  return jsonResponse({
+    ok: true,
+    serverTime: new Date().toISOString(),
+    records,
+  });
+}
+
+async function handleHealthAck(
+  request: Request,
+  db: WorkerD1Database,
+): Promise<Response> {
+  const parsedBody = await parseJsonObject(request);
+  if (!parsedBody.ok) {
+    return parsedBody.response;
+  }
+
+  const keyResult = await normalizeAndHashSyncCode(parsedBody.data.syncCode);
+  if (!keyResult.ok) {
+    return keyResult.response;
+  }
+
+  const profileId =
+    typeof parsedBody.data.profileId === 'string' &&
+    parsedBody.data.profileId.trim()
+      ? parsedBody.data.profileId.trim()
+      : 'default';
+
+  const rawIds = parsedBody.data.recordIds;
+  if (!Array.isArray(rawIds)) {
+    return jsonResponse({ error: '"recordIds" must be an array.' }, 400);
+  }
+
+  const ids = rawIds
+    .filter(
+      (id): id is number =>
+        typeof id === 'number' && Number.isInteger(id) && id > 0,
+    )
+    .slice(0, 100);
+
+  const nowIso = new Date().toISOString();
+  for (const id of ids) {
+    await db
+      .prepare(
+        `UPDATE health_ingest_records
+         SET consumed_at = ?
+         WHERE id = ? AND sync_key_hash = ? AND profile_id = ?`,
+      )
+      .bind(nowIso, id, keyResult.hash, profileId)
+      .run();
+  }
+
+  return jsonResponse({ ok: true, acknowledgedCount: ids.length });
+}
+
 export const workerHandler = {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
@@ -1149,6 +1599,13 @@ export const workerHandler = {
 
       if (pathname === '/api/analyze-meal' && request.method === 'POST') {
         return handleAnalyzeMeal(request, env);
+      }
+
+      if (
+        pathname === '/api/analyze-health-screenshot' &&
+        request.method === 'POST'
+      ) {
+        return handleAnalyzeHealthScreenshot(request, env);
       }
 
       if (
@@ -1187,6 +1644,15 @@ export const workerHandler = {
         request.method === 'POST'
       ) {
         return handleDeleteCloudProfile(request, env.DB);
+      }
+      if (pathname === '/api/health/ingest' && request.method === 'POST') {
+        return handleHealthIngest(request, url, env.DB);
+      }
+      if (pathname === '/api/health/pull' && request.method === 'POST') {
+        return handleHealthPull(request, env.DB);
+      }
+      if (pathname === '/api/health/ack' && request.method === 'POST') {
+        return handleHealthAck(request, env.DB);
       }
 
       return jsonResponse({ error: 'API route not found.' }, 404);

@@ -10,6 +10,7 @@ import {
   MessageSquareText,
   Pencil,
   Plus,
+  Smartphone,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -28,6 +29,8 @@ import {
 } from '../../domain/training';
 import type { MealEntry } from '../../domain/types';
 import { useFitness } from '../../state/FitnessContext';
+import { MiFitnessSyncModal } from '../integrations/MiFitnessSyncModal';
+import type { MiFitnessHubTab } from '../integrations/MiFitnessSyncHub';
 import { MealPhotoModal, type AiMealInputTab } from './MealPhotoModal';
 import { QuickAddSheet } from './QuickAddSheet';
 
@@ -45,7 +48,15 @@ function getMealPeriodLabel(timeHHmm: string): string {
   return 'Dinner';
 }
 
-export function TodayView() {
+export interface TodayViewProps {
+  cloudSyncCode?: string;
+  activeProfileId?: string;
+}
+
+export function TodayView({
+  cloudSyncCode = '',
+  activeProfileId = 'default',
+}: TodayViewProps = {}) {
   const {
     state,
     selectedDate,
@@ -64,6 +75,8 @@ export function TodayView() {
   const [editingMeal, setEditingMeal] = useState<MealEntry | null>(null);
   const [mealPhotoOpen, setMealPhotoOpen] = useState(false);
   const [aiModalTab, setAiModalTab] = useState<AiMealInputTab>('photo');
+  const [miSyncOpen, setMiSyncOpen] = useState(false);
+  const [miSyncTab, setMiSyncTab] = useState<MiFitnessHubTab>('screenshot');
   const [advisorStatus, setAdvisorStatus] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
 
@@ -571,6 +584,33 @@ export function TodayView() {
             </div>
           </div>
         </div>
+
+        <div className="flex flex-wrap gap-2 border-t border-slate-800/80 pt-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setMiSyncTab(
+                cloudSyncCode.trim().length >= 6 ? 'webhook' : 'screenshot',
+              );
+              setMiSyncOpen(true);
+            }}
+            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-3 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/20"
+          >
+            <Smartphone className="h-3.5 w-3.5" />
+            <span>Sync Mi Fitness</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMiSyncTab('scale');
+              setMiSyncOpen(true);
+            }}
+            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/20"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Xiaomi Scale</span>
+          </button>
+        </div>
       </div>
 
       {/* Daily Meal Log CRUD */}
@@ -752,6 +792,14 @@ export function TodayView() {
         isOpen={mealPhotoOpen}
         onClose={() => setMealPhotoOpen(false)}
         initialTab={aiModalTab}
+      />
+
+      <MiFitnessSyncModal
+        isOpen={miSyncOpen}
+        onClose={() => setMiSyncOpen(false)}
+        initialTab={miSyncTab}
+        cloudSyncCode={cloudSyncCode}
+        activeProfileId={activeProfileId}
       />
     </section>
   );

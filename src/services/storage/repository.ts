@@ -1,3 +1,4 @@
+import { sanitizeBodyComposition } from '../../domain/miFitnessSync';
 import type {
   AppSettings,
   CardioLog,
@@ -15,6 +16,7 @@ import type {
   WeekdayIndex,
   WeeklyWorkoutPlan,
   WeighInEntry,
+  WeighInSource,
   WorkoutCompletionStatus,
   WorkoutFocusSubtype,
   WorkoutPreset,
@@ -580,10 +582,23 @@ export function validateBackupPayload(raw: unknown): FitnessBackupPayload {
   if (!Array.isArray(raw.weighIns)) {
     throw new Error('Invalid backup: "weighIns" must be an array.');
   }
+  const validWeighInSources = new Set<WeighInSource>([
+    'manual',
+    'xiaomi_ble',
+    'mi_fitness_webhook',
+    'mi_fitness_import',
+    'mi_fitness_screenshot',
+  ]);
   const weighIns: WeighInEntry[] = raw.weighIns.map((item, idx) => {
     if (!isRecord(item)) {
       throw new Error(`Invalid backup: weighIns[${idx}] must be an object.`);
     }
+    const bodyComp = sanitizeBodyComposition(item.bodyComp);
+    const source =
+      typeof item.source === 'string' &&
+      validWeighInSources.has(item.source as WeighInSource)
+        ? (item.source as WeighInSource)
+        : undefined;
     return {
       id: assertNonEmptyString(item.id, `weighIns[${idx}].id`),
       date: assertIsoDate(item.date, `weighIns[${idx}].date`),
@@ -602,6 +617,8 @@ export function validateBackupPayload(raw: unknown): FitnessBackupPayload {
       item.hipsCm > 0
         ? { hipsCm: item.hipsCm }
         : {}),
+      ...(bodyComp ? { bodyComp } : {}),
+      ...(source ? { source } : {}),
       notes: typeof item.notes === 'string' ? item.notes : undefined,
       createdAt:
         typeof item.createdAt === 'string'

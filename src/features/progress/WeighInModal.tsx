@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Modal } from '../../components/Modal';
 import { parseIsoDateLocal } from '../../domain/training';
-import type { IsoDate, WeighInEntry } from '../../domain/types';
+import type {
+  BodyCompositionMetrics,
+  IsoDate,
+  WeighInEntry,
+} from '../../domain/types';
 
 export interface WeighInModalProps {
   isOpen: boolean;
@@ -12,6 +16,26 @@ export interface WeighInModalProps {
   onSave: (
     entry: Omit<WeighInEntry, 'id' | 'createdAt'> & { id?: string },
   ) => Promise<unknown>;
+}
+
+function parseOptionalBounded(
+  raw: string,
+  min: number,
+  max: number,
+  decimals: 0 | 1 = 1,
+): { valid: boolean; value?: number } {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { valid: true, value: undefined };
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num < min || num > max) {
+    return { valid: false };
+  }
+  return {
+    valid: true,
+    value: decimals === 0 ? Math.round(num) : Math.round(num * 10) / 10,
+  };
 }
 
 export function WeighInModal({
@@ -27,6 +51,13 @@ export function WeighInModal({
   const [isFasted, setIsFasted] = useState<boolean>(true);
   const [waistInput, setWaistInput] = useState<string>('');
   const [hipsInput, setHipsInput] = useState<string>('');
+  const [bodyFatInput, setBodyFatInput] = useState<string>('');
+  const [muscleMassInput, setMuscleMassInput] = useState<string>('');
+  const [waterPctInput, setWaterPctInput] = useState<string>('');
+  const [boneMassInput, setBoneMassInput] = useState<string>('');
+  const [visceralFatInput, setVisceralFatInput] = useState<string>('');
+  const [bmrInput, setBmrInput] = useState<string>('');
+  const [proteinPctInput, setProteinPctInput] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -49,6 +80,14 @@ export function WeighInModal({
     setHipsInput(
       existingEntry?.hipsCm !== undefined ? String(existingEntry.hipsCm) : '',
     );
+    const bc = existingEntry?.bodyComp;
+    setBodyFatInput(bc?.bodyFatPct !== undefined ? String(bc.bodyFatPct) : '');
+    setMuscleMassInput(bc?.muscleMassKg !== undefined ? String(bc.muscleMassKg) : '');
+    setWaterPctInput(bc?.waterPct !== undefined ? String(bc.waterPct) : '');
+    setBoneMassInput(bc?.boneMassKg !== undefined ? String(bc.boneMassKg) : '');
+    setVisceralFatInput(bc?.visceralFat !== undefined ? String(bc.visceralFat) : '');
+    setBmrInput(bc?.bmrKcal !== undefined ? String(bc.bmrKcal) : '');
+    setProteinPctInput(bc?.proteinPct !== undefined ? String(bc.proteinPct) : '');
     setNotes(existingEntry?.notes ?? '');
     setError(null);
     setIsSaving(false);
@@ -104,6 +143,54 @@ export function WeighInModal({
       hipsCm = Math.round(parsedHips * 10) / 10;
     }
 
+    const bf = parseOptionalBounded(bodyFatInput, 2, 80, 1);
+    if (!bf.valid) {
+      setError('Body fat % must be between 2 and 80.');
+      return;
+    }
+    const mm = parseOptionalBounded(muscleMassInput, 5, 140, 1);
+    if (!mm.valid) {
+      setError('Muscle mass must be between 5 and 140 kg.');
+      return;
+    }
+    const wp = parseOptionalBounded(waterPctInput, 20, 85, 1);
+    if (!wp.valid) {
+      setError('Body water % must be between 20 and 85.');
+      return;
+    }
+    const bm = parseOptionalBounded(boneMassInput, 0.5, 10, 1);
+    if (!bm.valid) {
+      setError('Bone mass must be between 0.5 and 10 kg.');
+      return;
+    }
+    const vf = parseOptionalBounded(visceralFatInput, 1, 60, 0);
+    if (!vf.valid) {
+      setError('Visceral fat rating must be between 1 and 60.');
+      return;
+    }
+    const bmr = parseOptionalBounded(bmrInput, 500, 6000, 0);
+    if (!bmr.valid) {
+      setError('BMR must be between 500 and 6000 kcal.');
+      return;
+    }
+    const pp = parseOptionalBounded(proteinPctInput, 5, 40, 1);
+    if (!pp.valid) {
+      setError('Protein % must be between 5 and 40.');
+      return;
+    }
+
+    const bodyComp: BodyCompositionMetrics = {
+      ...(existingEntry?.bodyComp ?? {}),
+      ...(bf.value !== undefined ? { bodyFatPct: bf.value } : {}),
+      ...(mm.value !== undefined ? { muscleMassKg: mm.value } : {}),
+      ...(wp.value !== undefined ? { waterPct: wp.value } : {}),
+      ...(bm.value !== undefined ? { boneMassKg: bm.value } : {}),
+      ...(vf.value !== undefined ? { visceralFat: vf.value } : {}),
+      ...(bmr.value !== undefined ? { bmrKcal: bmr.value } : {}),
+      ...(pp.value !== undefined ? { proteinPct: pp.value } : {}),
+    };
+    const hasBodyComp = Object.keys(bodyComp).length > 0;
+
     isSavingRef.current = true;
     setIsSaving(true);
     try {
@@ -114,6 +201,7 @@ export function WeighInModal({
         isFasted,
         ...(waistCm !== undefined ? { waistCm } : {}),
         ...(hipsCm !== undefined ? { hipsCm } : {}),
+        ...(hasBodyComp ? { bodyComp } : {}),
         notes: trimmedNotes.length > 0 ? trimmedNotes : undefined,
       });
       onClose();
@@ -239,6 +327,122 @@ export function WeighInModal({
             />
           </div>
         </div>
+
+        <details
+          open={Boolean(existingEntry?.bodyComp)}
+          className="rounded-xl border border-slate-800 bg-slate-900/60 p-3"
+        >
+          <summary className="cursor-pointer text-xs font-semibold text-cyan-300">
+            Body Composition (Xiaomi Scale, optional)
+          </summary>
+          <div className="mt-3 grid grid-cols-2 gap-2.5">
+            <div className="space-y-1">
+              <label htmlFor="weighin-bodyfat" className="block text-[11px] text-slate-400">
+                Body Fat (%)
+              </label>
+              <input
+                id="weighin-bodyfat"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={bodyFatInput}
+                onChange={(e) => setBodyFatInput(e.target.value)}
+                placeholder="e.g. 20.4"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="weighin-muscle" className="block text-[11px] text-slate-400">
+                Muscle Mass (kg)
+              </label>
+              <input
+                id="weighin-muscle"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={muscleMassInput}
+                onChange={(e) => setMuscleMassInput(e.target.value)}
+                placeholder="e.g. 57.5"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="weighin-water" className="block text-[11px] text-slate-400">
+                Body Water (%)
+              </label>
+              <input
+                id="weighin-water"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={waterPctInput}
+                onChange={(e) => setWaterPctInput(e.target.value)}
+                placeholder="e.g. 55.2"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="weighin-visceral" className="block text-[11px] text-slate-400">
+                Visceral Fat
+              </label>
+              <input
+                id="weighin-visceral"
+                type="number"
+                inputMode="numeric"
+                step="1"
+                value={visceralFatInput}
+                onChange={(e) => setVisceralFatInput(e.target.value)}
+                placeholder="e.g. 8"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="weighin-bone" className="block text-[11px] text-slate-400">
+                Bone Mass (kg)
+              </label>
+              <input
+                id="weighin-bone"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={boneMassInput}
+                onChange={(e) => setBoneMassInput(e.target.value)}
+                placeholder="e.g. 3.1"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="weighin-bmr" className="block text-[11px] text-slate-400">
+                BMR (kcal)
+              </label>
+              <input
+                id="weighin-bmr"
+                type="number"
+                inputMode="numeric"
+                step="1"
+                value={bmrInput}
+                onChange={(e) => setBmrInput(e.target.value)}
+                placeholder="e.g. 1680"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="weighin-protein" className="block text-[11px] text-slate-400">
+                Protein (%)
+              </label>
+              <input
+                id="weighin-protein"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={proteinPctInput}
+                onChange={(e) => setProteinPctInput(e.target.value)}
+                placeholder="e.g. 18.5"
+                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+          </div>
+        </details>
 
         <div className="space-y-1.5">
           <label

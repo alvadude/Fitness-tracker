@@ -29,6 +29,7 @@ import {
   type CloudSnapshotMetadata,
 } from '../../services/sync/cloudSyncService';
 import { useFitness } from '../../state/FitnessContext';
+import { MiFitnessSyncHub } from '../integrations/MiFitnessSyncHub';
 
 interface ProfileDraft {
   name: string;
@@ -110,6 +111,7 @@ export interface SettingsCloudSyncProps {
 }
 
 export interface SettingsViewProps {
+  activeProfileId?: string;
   activeProfileName?: string;
   isSeededDefaultProfile?: boolean;
   onOpenProfileSwitcher?: (mode: 'list' | 'create') => void;
@@ -117,6 +119,7 @@ export interface SettingsViewProps {
 }
 
 export function SettingsView({
+  activeProfileId = 'default',
   activeProfileName,
   isSeededDefaultProfile = true,
   onOpenProfileSwitcher,
@@ -1034,6 +1037,25 @@ export function SettingsView({
           )}
         </div>
       )}
+
+      {/* 0c. Mi Fitness & Xiaomi Body Composition Scale Sync */}
+      <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-100">
+            Mi Fitness &amp; Xiaomi Scale Sync
+          </h2>
+          <p className="text-[11px] text-slate-400">
+            Connect your Xiaomi Body Composition Scale over Bluetooth, scan Mi
+            Fitness or scale screenshots with AI, auto-sync via Android Health
+            Connect webhook, or import Xiaomi export files.
+          </p>
+        </div>
+        <MiFitnessSyncHub
+          initialTab="scale"
+          cloudSyncCode={cloudSync?.syncCode ?? ''}
+          activeProfileId={activeProfileId}
+        />
+      </div>
 
       {/* 1. Profile & Targets */}
       <form

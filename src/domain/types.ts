@@ -217,6 +217,28 @@ export interface WorkoutSession {
   completedAt?: IsoTimestamp;
 }
 
+export type WeighInSource =
+  | 'manual'
+  | 'xiaomi_ble'
+  | 'mi_fitness_webhook'
+  | 'mi_fitness_import'
+  | 'mi_fitness_screenshot';
+
+export interface BodyCompositionMetrics {
+  bodyFatPct?: number;
+  muscleMassKg?: number;
+  waterPct?: number;
+  boneMassKg?: number;
+  visceralFat?: number;
+  bmrKcal?: number;
+  bmi?: number;
+  proteinPct?: number;
+  leanBodyMassKg?: number;
+  metabolicAge?: number;
+  impedanceOhm?: number;
+  heartRateBpm?: number;
+}
+
 export interface WeighInEntry {
   id: string;
   date: IsoDate;
@@ -224,6 +246,8 @@ export interface WeighInEntry {
   isFasted: boolean;
   waistCm?: number;
   hipsCm?: number;
+  bodyComp?: BodyCompositionMetrics;
+  source?: WeighInSource;
   notes?: string;
   createdAt: IsoTimestamp;
 }
@@ -231,6 +255,53 @@ export interface WeighInEntry {
 export interface DailyMetrics {
   waterMl: number;
   steps: number;
+}
+
+export interface HealthSyncStepsItem {
+  date: IsoDate;
+  steps: number;
+}
+
+export interface HealthSyncSleepItem {
+  date: IsoDate;
+  sleepHours: number;
+}
+
+export interface HealthSyncCardioItem {
+  date: IsoDate;
+  mode: CardioMode;
+  activityLabel: string;
+  durationMin: number;
+  estimatedCaloriesBurned: number;
+  inclinePct?: number;
+  speedKph?: number;
+  notes?: string;
+  externalId?: string;
+}
+
+export interface HealthSyncWeighInItem {
+  date: IsoDate;
+  weightKg: number;
+  isFasted?: boolean;
+  bodyComp?: BodyCompositionMetrics;
+  source?: WeighInSource;
+  notes?: string;
+}
+
+export interface HealthSyncBundle {
+  source: WeighInSource;
+  dailySteps: HealthSyncStepsItem[];
+  sleep: HealthSyncSleepItem[];
+  cardio: HealthSyncCardioItem[];
+  weighIns: HealthSyncWeighInItem[];
+}
+
+export interface HealthSyncMergeSummary {
+  updatedStepDays: number;
+  updatedSleepDays: number;
+  addedWorkouts: number;
+  skippedDuplicateWorkouts: number;
+  upsertedWeighIns: number;
 }
 
 export type GeminiModelPreference =

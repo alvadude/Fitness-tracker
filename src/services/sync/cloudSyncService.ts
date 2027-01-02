@@ -279,8 +279,33 @@ function unionWeighIns(
   }
   for (const w of localWeighIns) {
     const existing = byDate.get(w.date);
-    if (!existing || w.createdAt >= existing.createdAt) {
+    if (!existing) {
       byDate.set(w.date, w);
+    } else {
+      const preferLocal = w.createdAt >= existing.createdAt;
+      const primary = preferLocal ? w : existing;
+      const secondary = preferLocal ? existing : w;
+      const mergedBodyComp =
+        secondary.bodyComp || primary.bodyComp
+          ? { ...(secondary.bodyComp ?? {}), ...(primary.bodyComp ?? {}) }
+          : undefined;
+      byDate.set(w.date, {
+        ...secondary,
+        ...primary,
+        ...(primary.waistCm !== undefined
+          ? { waistCm: primary.waistCm }
+          : secondary.waistCm !== undefined
+            ? { waistCm: secondary.waistCm }
+            : {}),
+        ...(primary.hipsCm !== undefined
+          ? { hipsCm: primary.hipsCm }
+          : secondary.hipsCm !== undefined
+            ? { hipsCm: secondary.hipsCm }
+            : {}),
+        ...(mergedBodyComp && Object.keys(mergedBodyComp).length > 0
+          ? { bodyComp: mergedBodyComp }
+          : {}),
+      });
     }
   }
   return Array.from(byDate.values()).sort((a, b) =>

@@ -17,6 +17,7 @@ import {
   parseSeedHandoffInput,
   type MergeImportSummary,
 } from '../domain/logImporter';
+import { mergeHealthSyncBundleIntoState } from '../domain/miFitnessSync';
 import { createInitialSeedState } from '../domain/seed';
 import { formatIsoDateLocal, getDayTypeForDate } from '../domain/training';
 import type {
@@ -25,6 +26,8 @@ import type {
   DailyMetrics,
   FitnessAppState,
   FoodPreset,
+  HealthSyncBundle,
+  HealthSyncMergeSummary,
   IsoDate,
   MacroTargets,
   MealEntry,
@@ -120,6 +123,9 @@ export interface FitnessContextValue {
   exportBackupJson: () => Promise<string>;
   importBackupJson: (jsonText: string) => Promise<void>;
   appendLogsFromImport: (rawText: string) => Promise<MergeImportSummary>;
+  applyHealthSyncBundle: (
+    bundle: HealthSyncBundle,
+  ) => Promise<HealthSyncMergeSummary>;
   reloadFromStorage: () => Promise<void>;
   removeSeedData: () => Promise<void>;
   resetAllToSeed: () => Promise<void>;
@@ -563,11 +569,26 @@ export function FitnessProvider({
         const existing = entry.id
           ? current.weighIns.find((w) => w.id === entry.id)
           : current.weighIns.find((w) => w.date === entry.date);
+        const mergedBodyComp =
+          existing?.bodyComp || entry.bodyComp
+            ? { ...(existing?.bodyComp ?? {}), ...(entry.bodyComp ?? {}) }
+            : undefined;
+        const waistCm =
+          entry.waistCm !== undefined ? entry.waistCm : existing?.waistCm;
+        const hipsCm =
+          entry.hipsCm !== undefined ? entry.hipsCm : existing?.hipsCm;
+        const source = entry.source ?? existing?.source;
         const weighIn: WeighInEntry = {
           id: entry.id ?? existing?.id ?? generateId('weighin'),
           date: entry.date,
           weightKg: entry.weightKg,
           isFasted: entry.isFasted,
+          ...(waistCm !== undefined ? { waistCm } : {}),
+          ...(hipsCm !== undefined ? { hipsCm } : {}),
+          ...(mergedBodyComp && Object.keys(mergedBodyComp).length > 0
+            ? { bodyComp: mergedBodyComp }
+            : {}),
+          ...(source ? { source } : {}),
           notes: entry.notes,
           createdAt: existing?.createdAt ?? new Date().toISOString(),
         };
@@ -963,6 +984,31 @@ export function FitnessProvider({
     [enqueueMutation, hydrateRepo, repo],
   );
 
+  const applyHealthSyncBundle = useCallback(
+    (bundle: HealthSyncBundle) =>
+      enqueueMutation(async () => {
+        const current = await hydrateRepo(repo);
+        const merged = mergeHealthSyncBundleIntoState(current, bundle);
+
+        if (merged.metricsChanged && typeof repo.saveDailyMetrics === 'function') {
+          await repo.saveDailyMetrics(merged.nextState.dailyMetrics ?? {});
+        }
+        for (const workout of merged.changedWorkouts) {
+          await repo.upsertWorkout(workout);
+        }
+        for (const weighIn of merged.changedWeighIns) {
+          await repo.upsertWeighIn(weighIn);
+        }
+
+        if (activeRepoRef.current === repo && merged.nextState !== current) {
+          stateRef.current = merged.nextState;
+          setState(merged.nextState);
+        }
+        return merged.summary;
+      }),
+    [enqueueMutation, hydrateRepo, repo],
+  );
+
   const reloadFromStorage = useCallback(
     () =>
       enqueueMutation(async () => {
@@ -1109,6 +1155,7 @@ export function FitnessProvider({
       exportBackupJson,
       importBackupJson,
       appendLogsFromImport,
+      applyHealthSyncBundle,
       reloadFromStorage,
       removeSeedData,
       resetAllToSeed,
@@ -1145,6 +1192,7 @@ export function FitnessProvider({
       exportBackupJson,
       importBackupJson,
       appendLogsFromImport,
+      applyHealthSyncBundle,
       reloadFromStorage,
       removeSeedData,
       resetAllToSeed,
