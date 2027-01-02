@@ -107,7 +107,7 @@ class FitTrackHealthConnectPlugin : Plugin() {
     }
 
     @PluginMethod
-    fun requestPermissions(call: PluginCall) {
+    override fun requestPermissions(call: PluginCall) {
         val sdkStatus = HealthConnectClient.getSdkStatus(context, PROVIDER_PACKAGE_NAME)
         if (sdkStatus != HealthConnectClient.SDK_AVAILABLE) {
             call.reject("Health Connect is not available on this device (status=$sdkStatus).")
